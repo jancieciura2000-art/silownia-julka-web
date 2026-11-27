@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nasz dom</title>
+<meta name="theme-color" content="#0F1216">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Nasz dom">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+:root{--bg:#F4F5F7;--s1:#FFFFFF;--s2:#ECEFF3;--s3:#DFE3E9;--line:#E2E6EC;--fg:#12161C;--fg2:#3B4452;--muted:#667183;--diet:#0E9A80;--onDiet:#FFFFFF;--train:#E08A00;--good:#1E9E5A;--warn:#B98A00;--bad:#D64545;--coach:#7C5CE6}
+@media (prefers-color-scheme: dark){:root{--bg:#0F1216;--s1:#171B21;--s2:#1F252D;--s3:#2A313B;--line:#262C35;--fg:#EEF1F5;--fg2:#B7BFCB;--muted:#808A99;--diet:#2CC4A6;--onDiet:#00201A;--train:#FFB020;--good:#3DD68C;--warn:#F2C94C;--bad:#FF6B6B;--coach:#A78BFA}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+body{padding:calc(env(safe-area-inset-top) + 8px) 16px calc(env(safe-area-inset-bottom) + 84px)}
+h1{font-size:28px;margin:8px 0 4px;letter-spacing:-.02em}
+h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 8px;font-weight:600}
+.sub{color:var(--muted);font-size:14px;margin:0 0 16px}
+.card{background:var(--s1);border-radius:24px;padding:16px;margin:0 0 12px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.grow{flex:1;min-width:0}
+.small{font-size:13px;color:var(--muted)}
+.kcal{font-variant-numeric:tabular-nums;color:var(--fg2);font-size:14px;white-space:nowrap}
+.check{width:28px;height:28px;border-radius:9px;border:2px solid var(--s3);display:grid;place-items:center;flex:none;background:transparent;color:var(--onDiet);font-size:16px;padding:0}
+.check.on{background:var(--diet);border-color:var(--diet)}
+.done .grow{color:var(--muted);text-decoration:line-through}
+input,button,select{font:inherit}
+input[type=text],input[type=email],input[type=password],input[type=number]{width:100%;padding:12px 14px;border-radius:14px;border:0;background:var(--s2);color:var(--fg);margin:0 0 10px;outline:none}
+button.btn{width:100%;padding:13px;border-radius:16px;border:0;background:var(--diet);color:var(--onDiet);font-weight:600}
+button.ghost{background:var(--s2);color:var(--fg)}
+button.link{background:none;border:0;color:var(--diet);padding:8px 0;font-weight:600}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px}
+.chip{padding:8px 14px;border-radius:999px;background:var(--s2);border:0;color:var(--fg);white-space:nowrap}
+.chip.on{background:var(--diet);color:var(--onDiet)}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--s1);border-top:1px solid var(--line);display:flex;padding:6px 8px calc(env(safe-area-inset-bottom) + 6px)}
+nav button{flex:1;border:0;background:none;color:var(--muted);padding:6px 0;border-radius:14px;font-size:12px;display:flex;flex-direction:column;align-items:center;gap:2px}
+nav button .i{font-size:20px;line-height:1}
+nav button.on{color:var(--fg);background:var(--s3)}
+.big{font-size:32px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.good{color:var(--good)}.bad{color:var(--bad)}
+.err{color:var(--bad);font-size:14px;min-height:20px}
+.addrow{display:flex;gap:8px}.addrow input{margin:0}.addrow button{width:auto;padding:0 18px}
+.tag{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--s2);color:var(--muted);margin-left:6px}
+.toggle{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sw{width:50px;height:30px;border-radius:999px;background:var(--s3);border:0;position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s}
+.sw.on{background:var(--diet)}.sw.on::after{left:23px}
+svg.chart{width:100%;height:120px;display:block}
+.hidden{display:none!important}
+.del{background:none;border:0;color:var(--muted);font-size:18px;padding:4px 8px}
+</style>
+</head>
+<body>
+<div id="app"><p class="sub">Ładowanie…</p></div>
+<nav id="nav" class="hidden">
+  <button data-tab="dzis" class="on"><span class="i">◐</span>Dziś</button>
+  <button data-tab="zakupy"><span class="i">☰</span>Zakupy</button>
+  <button data-tab="pakt"><span class="i">✦</span>Pakt</button>
+  <button data-tab="postepy"><span class="i">↗</span>Postępy</button>
+</nav>
+<script type="module" src="app.js"></script>
+</body>
+</html>
