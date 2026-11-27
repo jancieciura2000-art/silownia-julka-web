@@ -121,8 +121,10 @@ const silaStreak = (dates) => {
 const silaOkDay = (shift, prevShift) => !(prevShift && /noc/i.test(prevShift)) && !(shift && /(dzien|dzień|noc)/i.test(shift));
 async function silaPublish(dates, share) {
   const ref = H("progress", "julka");
-  if (share) await F.setDoc(ref, { strengthWeeks: silaStreak(dates), updated: Date.now() }, { merge: true }).catch(() => {});
-  else await F.setDoc(ref, { strengthWeeks: F.deleteField() }, { merge: true }).catch(() => {});
+  // lastWeek: poniedziałek ostatniego treningu, żeby u Janka seria gasła sama, gdy Julka przestanie (QA AAU5).
+  const last = [...dates].sort().pop();
+  if (share) await F.setDoc(ref, { strengthWeeks: silaStreak(dates), lastWeek: last ? iso(monday(new Date(last + "T12:00:00"))) : F.deleteField(), updated: Date.now() }, { merge: true }).catch(() => {});
+  else await F.setDoc(ref, { strengthWeeks: F.deleteField(), lastWeek: F.deleteField() }, { merge: true }).catch(() => {});
 }
 function silaCard(el, today) {
   const set = F.doc(db, "users", user.uid, "settings", "main");
@@ -137,7 +139,7 @@ function silaCard(el, today) {
     const list = SILA.map((e) => { const x = state[e.k]; return `<div class="row"><div class="grow">${esc(e.n)}</div><div class="kcal">3 × ${x.reps}${x.kg ? ` · ${x.kg} kg` : x.lower ? ` · blat niżej ×${x.lower}` : ""}</div></div>`; }).join("");
     const streak = silaStreak(dates);
     el.innerHTML = `<div class="card"><h2>Siła · 20 min</h2>${
-      doneToday ? `<p>Zrobione dziś ✓ ${streak >= 2 ? `Seria: ${streak} tyg.` : ""}</p>` :
+      doneToday ? `<p>Zrobione dziś ✓ ${streak >= 2 ? `Seria: ${streak} tyg.` : ""}</p>${st.data()?.prevDay === iso(today) && st.data()?.prevEx ? `<button class="btn ghost" id="silaUndo">Cofnij</button>` : ""}` :
       !ok ? `<p class="small">Dziś odpoczynek: trening tylko w dni wolne i nigdy po nocce.</p>` :
       thisWeek >= SILA_WEEK ? `<p class="small">W tym tygodniu już ${thisWeek} razy. Wystarczy, odpoczynek też buduje.</p>` :
       `${list}<p class="small" style="margin:8px 0">Przerwa 60–90 s. Ostatnie 2 powtórzenia mają być ciężkie, ale czyste.</p><button class="btn" id="silaDone">Zrobione</button>`
@@ -146,7 +148,16 @@ function silaCard(el, today) {
     if (b) b.onclick = async () => {
       const next = Object.fromEntries(SILA.map((e) => [e.k, silaNext(state[e.k])]));
       const nd = [...new Set([...dates, iso(today)])].sort().slice(-120);
-      await F.setDoc(stRef, { ex: next, dates: nd }, { merge: true });
+      await F.setDoc(stRef, { ex: next, dates: nd, prevEx: state, prevDay: iso(today) }, { merge: true });
+      await silaPublish(nd, !!cfg.shareStrength);
+      silaCard(el, today);
+    };
+    // Cofnięcie „Zrobione” z dziś: wraca poprzednia progresja (QA AAU5).
+    const u = document.getElementById("silaUndo");
+    if (u) u.onclick = async () => {
+      if (st.data()?.prevDay !== iso(today)) return;
+      const nd = dates.filter((x) => x !== iso(today));
+      await F.setDoc(stRef, { ex: st.data().prevEx, dates: nd, prevEx: F.deleteField(), prevDay: F.deleteField() }, { merge: true });
       await silaPublish(nd, !!cfg.shareStrength);
       silaCard(el, today);
     };
