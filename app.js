@@ -100,6 +100,59 @@ function joinView(msg = "") {
   };
 }
 
+// ---------- siła Julki (R29): 4 ćwiczenia, 20 min, tylko w dni wolne i nigdy po nocce ----------
+const SILA = [
+  { k: "goblet", n: "Przysiad goblet", kg: 8 },
+  { k: "thrust", n: "Hip thrust z hantlem", kg: 10 },
+  { k: "row", n: "Wiosłowanie hantlem", kg: 6 },
+  { k: "pushup", n: "Pompki od blatu", kg: 0 },
+];
+const SILA_MIN = 8, SILA_MAX = 15, SILA_WEEK = 3;
+// Progresja: +1 powtórzenie, po 15 cięższy hantel (+2 kg) i z powrotem 8. Pompki: po 15 niższy blat (opis), bez kg.
+const silaNext = (st) => (st.reps >= SILA_MAX ? { reps: SILA_MIN, kg: st.kg > 0 ? st.kg + 2 : 0, lower: st.kg > 0 ? st.lower || 0 : (st.lower || 0) + 1 } : { ...st, reps: st.reps + 1 });
+const silaState = (raw) => Object.fromEntries(SILA.map((e) => [e.k, raw?.[e.k] || { reps: SILA_MIN, kg: e.kg, lower: 0 }]));
+const silaStreak = (dates) => {
+  // Seria tygodni z co najmniej jednym treningiem, licząc od bieżącego albo poprzedniego tygodnia.
+  const weeks = new Set(dates.map((d) => iso(monday(new Date(d + "T12:00:00")))));
+  let w = monday(new Date()); if (!weeks.has(iso(w))) w = addDays(w, -7);
+  let n = 0; while (weeks.has(iso(w))) { n++; w = addDays(w, -7); }
+  return n;
+};
+const silaOkDay = (shift, prevShift) => !(prevShift && /noc/i.test(prevShift)) && !(shift && /(dzien|dzień|noc)/i.test(shift));
+async function silaPublish(dates, share) {
+  const ref = H("progress", "julka");
+  if (share) await F.setDoc(ref, { strengthWeeks: silaStreak(dates), updated: Date.now() }, { merge: true }).catch(() => {});
+  else await F.setDoc(ref, { strengthWeeks: F.deleteField() }, { merge: true }).catch(() => {});
+}
+function silaCard(el, today) {
+  const set = F.doc(db, "users", user.uid, "settings", "main");
+  const stRef = F.doc(db, "users", user.uid, "strength", "state");
+  Promise.all([F.getDoc(set), F.getDoc(stRef), F.getDoc(H("days", iso(today))), F.getDoc(H("days", iso(addDays(today, -1))))]).then(([s, st, d0, d1]) => {
+    const cfg = s.data() || {};
+    if (!cfg.strength) return (el.innerHTML = "");
+    const state = silaState(st.data()?.ex), dates = st.data()?.dates || [];
+    const thisWeek = dates.filter((x) => x >= iso(monday(today))).length;
+    const doneToday = dates.includes(iso(today));
+    const ok = silaOkDay(d0.data()?.julkaShift, d1.data()?.julkaShift);
+    const list = SILA.map((e) => { const x = state[e.k]; return `<div class="row"><div class="grow">${esc(e.n)}</div><div class="kcal">3 × ${x.reps}${x.kg ? ` · ${x.kg} kg` : x.lower ? ` · blat niżej ×${x.lower}` : ""}</div></div>`; }).join("");
+    const streak = silaStreak(dates);
+    el.innerHTML = `<div class="card"><h2>Siła · 20 min</h2>${
+      doneToday ? `<p>Zrobione dziś ✓ ${streak >= 2 ? `Seria: ${streak} tyg.` : ""}</p>` :
+      !ok ? `<p class="small">Dziś odpoczynek: trening tylko w dni wolne i nigdy po nocce.</p>` :
+      thisWeek >= SILA_WEEK ? `<p class="small">W tym tygodniu już ${thisWeek} razy. Wystarczy, odpoczynek też buduje.</p>` :
+      `${list}<p class="small" style="margin:8px 0">Przerwa 60–90 s. Ostatnie 2 powtórzenia mają być ciężkie, ale czyste.</p><button class="btn" id="silaDone">Zrobione</button>`
+    }</div>`;
+    const b = document.getElementById("silaDone");
+    if (b) b.onclick = async () => {
+      const next = Object.fromEntries(SILA.map((e) => [e.k, silaNext(state[e.k])]));
+      const nd = [...new Set([...dates, iso(today)])].sort().slice(-120);
+      await F.setDoc(stRef, { ex: next, dates: nd }, { merge: true });
+      await silaPublish(nd, !!cfg.shareStrength);
+      silaCard(el, today);
+    };
+  }).catch(onErr);
+}
+
 // ---------- widoki ----------
 function shell(title, sub, body) {
   app$.innerHTML = `<h1>${esc(title)}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}${body}`;
@@ -109,7 +162,8 @@ function viewDzis() {
   const today = new Date();
   const d = addDays(today, dayIdx), id = iso(d);
   const chips = [...Array(7)].map((_, i) => `<button class="chip ${i === dayIdx ? "on" : ""}" data-i="${i}">${dayLabel(addDays(today, i), i)}</button>`).join("");
-  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="days"><div class="card small">Ładowanie…</div></div>`);
+  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="sila"></div><div id="days"><div class="card small">Ładowanie…</div></div>`);
+  if (dayIdx === 0) silaCard(document.getElementById("sila"), today);
   app$.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { dayIdx = +b.dataset.i; render(); }));
   unsubs.push(F.onSnapshot(H("days", id), (s) => {
     const x = s.exists() ? s.data() : {};
@@ -203,7 +257,7 @@ function chart(points) {
 const avg7 = (ws) => { if (!ws.length) return null; const last = ws[ws.length - 1].t; const w = ws.filter((x) => x.t > last - 7 * 864e5); return w.reduce((a, x) => a + x.v, 0) / w.length; };
 
 function viewPostepy() {
-  shell("Postępy", "", `<div id="janek"><div class="card small">Ładowanie…</div></div><div id="mine"></div><div id="julka"></div>`);
+  shell("Postępy", "", `<div id="janek"><div class="card small">Ładowanie…</div></div><div id="mine"></div><div id="silaSet"></div><div id="julka"></div>`);
   unsubs.push(F.onSnapshot(H("progress", "janek"), (s) => {
     const p = s.data();
     document.getElementById("janek").innerHTML = `<div class="card"><h2>Janek</h2>${p ? `
@@ -228,16 +282,32 @@ function viewPostepy() {
     document.getElementById("share").onclick = async () => {
       share = !share;
       await F.setDoc(settings, { shareWeight: share }, { merge: true });
-      if (!share) await F.deleteDoc(H("progress", "julka")).catch(() => {});
+      if (!share) await F.setDoc(H("progress", "julka"), { avg7: F.deleteField(), change: F.deleteField() }, { merge: true }).catch(() => {});
       publish();
     };
   };
   const publish = () => {
     if (!share || !ws.length) return;
     const a = avg7(ws);
-    F.setDoc(H("progress", "julka"), { avg7: Math.round(a * 10) / 10, change: Math.round((a - ws[0].v) * 10) / 10, updated: Date.now() });
+    F.setDoc(H("progress", "julka"), { avg7: Math.round(a * 10) / 10, change: Math.round((a - ws[0].v) * 10) / 10, updated: Date.now() }, { merge: true });
   };
-  unsubs.push(F.onSnapshot(settings, (s) => { share = !!s.data()?.shareWeight; draw(); }, onErr));
+  unsubs.push(F.onSnapshot(settings, (s) => { share = !!s.data()?.shareWeight; draw(); drawSila(s.data() || {}); }, onErr));
+  // Siła (R29): domyślnie wyłączona, Julka włącza sama; Janek widzi tylko serię tygodni i tylko po udostępnieniu.
+  const drawSila = (cfg) => {
+    const el = document.getElementById("silaSet"); if (!el) return;
+    el.innerHTML = `<div class="card"><h2>Siła · 20 min</h2>
+      <div class="toggle"><div><div>Trening siłowy w dni wolne</div><div class="small">3 razy w tygodniu po 20 min: goblet, hip thrust, wiosłowanie, pompki od blatu. Nigdy po nocce.</div></div><button class="sw ${cfg.strength ? "on" : ""}" id="silaOn" aria-label="Siła"></button></div>
+      ${cfg.strength ? `<div class="toggle" style="margin-top:14px"><div><div>Pokaż Jankowi serię</div><div class="small">Tylko „seria N tyg.”, bez szczegółów.</div></div><button class="sw ${cfg.shareStrength ? "on" : ""}" id="silaShare" aria-label="Pokaż serię"></button></div>` : ""}
+    </div>`;
+    document.getElementById("silaOn").onclick = () => F.setDoc(settings, { strength: !cfg.strength }, { merge: true });
+    const sh = document.getElementById("silaShare");
+    if (sh) sh.onclick = async () => {
+      const on = !cfg.shareStrength;
+      await F.setDoc(settings, { shareStrength: on }, { merge: true });
+      const st = await F.getDoc(F.doc(db, "users", user.uid, "strength", "state")).catch(() => null);
+      await silaPublish(st?.data()?.dates || [], on);
+    };
+  };
   unsubs.push(F.onSnapshot(F.query(F.collection(db, "users", user.uid, "weights"), F.orderBy(F.documentId()), F.limitToLast(120)), (s) => {
     ws = s.docs.map((d) => ({ t: new Date(d.id + "T12:00:00").getTime(), v: d.data().kg })).filter((x) => x.v);
     draw(); publish();
