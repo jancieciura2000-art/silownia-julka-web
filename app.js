@@ -164,6 +164,32 @@ function silaCard(el, today) {
   }).catch(onErr);
 }
 
+// ---------- próbny start: Julka sędziuje (R50) ----------
+function meetCard(el) {
+  unsubs.push(F.onSnapshot(H("meet", "current"), (snap) => {
+    const m = snap.exists() ? snap.data() : null;
+    // Tylko świeże podejście (do 30 min), które czeka na sędzię.
+    if (!m || m.status !== "ready" || !m.at || Date.now() - m.at > 30 * 60 * 1000) return (el.innerHTML = "");
+    const judged = !!m.verdict;
+    const hist = (m.history || []).map((h) => `<p class="small" style="margin:4px 0">${esc(h)}</p>`).join("");
+    el.innerHTML = `<div class="card"><h2>Sędziujesz Janka</h2>
+      <p style="font-size:22px;margin:6px 0"><b>${esc(m.lift)} ${String(m.kg).replace(".", ",")} kg</b> · podejście ${m.attempt} z ${m.of}</p>
+      ${hist}
+      ${judged ? `<p>${m.verdict === "white" ? "Białe ✓" : "Czerwone: " + esc(m.reason || "")}</p>` : `
+      <div class="chips"><button class="chip ${m.cmd === "start" ? "on" : ""}" id="mStart">Start</button><button class="chip ${m.cmd === "rack" ? "on" : ""}" id="mRack">Rack</button></div>
+      <div class="chips"><button class="chip" id="mWhite">Białe</button></div>
+      <p class="small">Czerwone, bo:</p>
+      <div class="chips">${(m.reasons || []).map((r, i) => `<button class="chip" data-r="${i}">${esc(r)}</button>`).join("")}</div>`}
+      <p class="small">Zawsze z asekuracją przy ławce.</p></div>`;
+    if (judged) return;
+    const put = (o) => F.setDoc(H("meet", "current"), o, { merge: true });
+    document.getElementById("mStart").onclick = () => put({ cmd: "start", cmdAt: Date.now() });
+    document.getElementById("mRack").onclick = () => put({ cmd: "rack", cmdAt: Date.now() });
+    document.getElementById("mWhite").onclick = () => put({ verdict: "white", reason: "", verdictAt: Date.now() });
+    el.querySelectorAll("[data-r]").forEach((b) => (b.onclick = () => put({ verdict: "red", reason: m.reasons[+b.dataset.r], verdictAt: Date.now() })));
+  }, () => (el.innerHTML = "")));
+}
+
 // ---------- widoki ----------
 function shell(title, sub, body) {
   app$.innerHTML = `<h1>${esc(title)}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}${body}`;
@@ -173,8 +199,9 @@ function viewDzis() {
   const today = new Date();
   const d = addDays(today, dayIdx), id = iso(d);
   const chips = [...Array(7)].map((_, i) => `<button class="chip ${i === dayIdx ? "on" : ""}" data-i="${i}">${dayLabel(addDays(today, i), i)}</button>`).join("");
-  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="sila"></div><div id="days"><div class="card small">Ładowanie…</div></div>`);
+  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="sila"></div><div id="days"><div class="card small">Ładowanie…</div></div>`);
   if (dayIdx === 0) silaCard(document.getElementById("sila"), today);
+  if (dayIdx === 0) meetCard(document.getElementById("meet"));
   app$.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { dayIdx = +b.dataset.i; render(); }));
   unsubs.push(F.onSnapshot(H("days", id), (s) => {
     const x = s.exists() ? s.data() : {};
