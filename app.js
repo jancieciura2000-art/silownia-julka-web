@@ -726,6 +726,15 @@ function viewPostepy() {
   viewJa();
 }
 
+// Spacery we dwoje (R24 w apce Janka): Julka też może odhaczyć, seria jest wspólna.
+let walkAsked = null;
+function walkCard(p) {
+  const asked = walkAsked === iso(new Date());
+  return `<div class="card"><h2>Spacery we dwoje</h2>
+    <p style="margin:0 0 8px">${p.walkStreak ? `Seria: <b>${p.walkStreak} ${p.walkStreak === 1 ? "dzień" : "dni"}</b> z rzędu.` : "Spacer po obiedzie, 15–20 min razem. Najlepsze, co można zrobić po jedzeniu."}</p>
+    ${p.walkToday ? `<p class="small" style="margin:0">Dziś zaliczony ✓</p>` : `<button class="btn ghost" id="walkB" ${asked ? "disabled" : ""}>${asked ? "Zapisane ⏳" : "Byliśmy dziś na spacerze"}</button>`}</div>`;
+}
+
 function viewJas() {
   let plan = null, pend = [];
   const drawPlan = () => {
@@ -762,7 +771,11 @@ function viewJas() {
     const p = s.data();
     document.getElementById("janek").innerHTML = `<div class="card"><h2>Janek</h2>${p ? `
       ${p.change != null ? `<div class="big ${p.change < 0 ? "good" : ""}">${sign(p.change)} kg</div><p class="small">od startu, średnia 7 dni ${p.avg7 != null ? fmt1(p.avg7) + " kg" : ""}</p>` : ""}
-      ${(p.lines || []).map((l) => `<div class="row"><div class="grow">${esc(l)}</div></div>`).join("")}` : `<p class="small">Janek jeszcze nie zsynchronizował apki.</p>`}</div>`;
+      ${(p.series || []).length > 1 ? `${chart(p.series.map((x) => ({ t: new Date(x.w + "T12:00:00").getTime(), v: x.kg })))}<p class="small" style="margin:4px 0 8px">Średnie tygodniowe.</p>` : ""}
+      ${(p.lines || []).map((l) => `<div class="row"><div class="grow">${esc(l)}</div></div>`).join("")}` : `<p class="small">Janek jeszcze nie zsynchronizował apki.</p>`}</div>
+      ${p ? walkCard(p) : ""}`;
+    const wb = document.getElementById("walkB");
+    if (wb) wb.onclick = async () => { walkAsked = iso(new Date()); wb.disabled = true; wb.textContent = "Zapisane ⏳"; await F.addDoc(HC("edits"), { kind: "walk", date: iso(new Date()), by: myName, at: Date.now(), status: "new" }); };
   }, onErr));
 }
 
