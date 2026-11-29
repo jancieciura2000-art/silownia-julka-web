@@ -142,6 +142,10 @@ async function applyJanekEdits() {
   return done;
 }
 const SILA_SETS = 3, REST = 75;
+const MINI_EX = ["goblet", "thrust"];
+const SKIP_REASONS = { zmeczona: "Zmęczona", boli: "Coś boli", czas: "Brak czasu", ochota: "Nie chce mi się" };
+const SKIP_TXT = { zmeczona: "Zmęczenie po zmianach to sygnał, nie wymówka. Odpoczynek też buduje.", boli: "Jeśli ból trzyma dłużej niż 24 h albo rośnie przy ruchu, odpuść też następny trening.", czas: "Następnym razem zrób chociaż minimum, 8 minut.", ochota: "Jutro nowy dzień. Bez liczenia winy." };
+let ndOpen = null;
 let restEnd = 0, restTimer = null;
 function silaCard(el, today) {
   const set = F.doc(db, "users", user.uid, "settings", "main");
@@ -162,10 +166,13 @@ function silaCard(el, today) {
     const doneToday = dates.includes(id);
     const streak = silaStreak(dates);
     const prog = data.today?.date === id ? data.today.sets || {} : {};
-    const setsOf = (k) => prog[k] || Array(SILA_SETS).fill(false);
-    const total = SILA.length * SILA_SETS, doneN = SILA.reduce((a, e) => a + setsOf(e.k).filter(Boolean).length, 0);
+    // Tryb minimum (jak w apce Janka): 2 ćwiczenia × 2 serie, ok. 8 min. Seria tygodni trwa, progresji nie ma.
+    const mini = data.mini === id, skip = data.skips?.[id];
+    const LIST = mini ? SILA.filter((e) => MINI_EX.includes(e.k)) : SILA, NSETS = mini ? 2 : SILA_SETS;
+    const setsOf = (k) => (prog[k] || Array(NSETS).fill(false)).slice(0, NSETS);
+    const total = LIST.length * NSETS, doneN = LIST.reduce((a, e) => a + setsOf(e.k).filter(Boolean).length, 0);
     const finish = async () => {
-      const next = Object.fromEntries(SILA.map((e) => [e.k, silaNext(state[e.k])]));
+      const next = mini ? state : Object.fromEntries(SILA.map((e) => [e.k, silaNext(state[e.k])]));
       const nd = [...new Set([...dates, id])].sort().slice(-120);
       await F.setDoc(stRef, { ex: next, dates: nd, prevEx: state, prevDay: id, today: F.deleteField() }, { merge: true });
       await silaPublish(nd, !!cfg.shareStrength, next);
@@ -174,24 +181,39 @@ function silaCard(el, today) {
     if (doneToday) {
       el.innerHTML = `<div class="card"><h2>Siła · zrobione ✓</h2><p style="margin:0">${streak >= 2 ? `Seria: <b>${streak} tyg.</b> z rzędu. ` : ""}Następnym razem: ${SILA.map((e) => `${esc(e.n.split(" ")[0].toLowerCase())} ${state[e.k].reps}${state[e.k].kg ? `×${state[e.k].kg} kg` : ""}`).join(", ")}.</p>
         ${data.prevDay === id && data.prevEx ? `<button class="btn ghost" id="silaUndo" style="margin-top:10px">Cofnij</button>` : ""}</div>`;
+    } else if (skip && ok && thisWeek < SILA_WEEK) {
+      el.innerHTML = `<div class="card"><h2>Siła · dziś odpuszczone</h2><p class="small" style="margin:0">${esc(SKIP_TXT[skip] || "")}</p><button class="link" id="skUndo">Jednak ćwiczę</button></div>`;
+      document.getElementById("skUndo").onclick = async () => { await F.setDoc(stRef, { skips: { [id]: F.deleteField() } }, { merge: true }); silaCard(el, today); };
     } else if (!ok) {
       el.innerHTML = `<div class="card"><h2>Siła</h2><p class="small" style="margin:0">Dziś odpoczynek: trening tylko w dni wolne i nigdy po nocce.${thisWeek ? ` W tym tygodniu: ${thisWeek} z ${SILA_WEEK}.` : ""}</p></div>`;
     } else if (thisWeek >= SILA_WEEK) {
       el.innerHTML = `<div class="card"><h2>Siła</h2><p class="small" style="margin:0">W tym tygodniu już ${thisWeek} razy. Wystarczy, odpoczynek też buduje.</p></div>`;
     } else {
-      const rows = SILA.map((e) => { const x = state[e.k], sets = setsOf(e.k);
+      const rows = LIST.map((e) => { const x = state[e.k], sets = setsOf(e.k);
         return `<div class="row"><div class="grow">${esc(e.n)}<div class="small">${x.reps} powt.${x.kg ? ` · ${x.kg} kg` : x.lower ? ` · blat niżej ×${x.lower}` : ""}</div></div>
           <div class="sets">${sets.map((on, i) => `<button class="check ${on ? "on" : ""}" data-k="${e.k}" data-i="${i}" aria-label="Seria ${i + 1}">${on ? "✓" : i + 1}</button>`).join("")}</div></div>`; }).join("");
-      el.innerHTML = `<div class="card train"><h2>Siła · 20 min · ${thisWeek + 1}. w tym tyg.</h2>
+      const weekSkips = Object.keys(data.skips || {}).filter((d) => d >= iso(monday(today)) && d < id).length;
+      const notToday = doneN || mini ? "" : `<div id="nd" style="margin-top:8px">${ndOpen == null ? `<button class="link" id="ndOpen">Nie dziś?</button>` : ndOpen === "" ? `<p class="small" style="margin:0 0 6px">Co jest?</p><div class="chips">${Object.entries(SKIP_REASONS).map(([k, t]) => `<button class="chip" data-nd="${k}">${t}</button>`).join("")}</div>` :
+        `<p class="small" style="margin:0 0 8px">${ndOpen === "czas" ? "Wersja minimum zajmie 8 minut i seria tygodni nie pęknie." : "Najtrudniej zacząć. Zrób wersję minimum, a jak się rozkręcisz, dokończ resztę."}${weekSkips ? ` To ${weekSkips + 1}. odpuszczenie w tym tygodniu.` : ""}</p>
+        <div class="two"><button class="btn" id="ndMini">Minimum: 8 min</button><button class="btn ghost" id="ndSkip">Odpuszczam</button></div>`}</div>`;
+      el.innerHTML = `<div class="card train"><h2>${mini ? "Siła · minimum · 8 min" : `Siła · 20 min · ${thisWeek + 1}. w tym tyg.`}</h2>
         <div class="bar"><i style="width:${Math.round((doneN / total) * 100)}%"></i></div>
         ${rows}<div id="rest" class="small" style="margin:8px 0">Przerwa 60–90 s. Ostatnie 2 powtórzenia mają być ciężkie, ale czyste.</div>
-        <button class="btn" id="silaDone">${doneN === total ? "Zakończ trening" : doneN ? `Zakończ (${doneN} z ${total} serii)` : "Zrobione wszystko"}</button></div>`;
+        <button class="btn" id="silaDone">${doneN === total ? "Zakończ trening" : doneN ? `Zakończ (${doneN} z ${total} serii)` : "Zrobione wszystko"}</button>
+        ${mini && !doneN ? `<button class="link" id="miniOff">Jednak pełny trening</button>` : ""}${notToday}</div>`;
+      const putSkip = async (r) => { ndOpen = null; await F.setDoc(stRef, { skips: { [id]: r } }, { merge: true }); silaCard(el, today); };
+      const on = (x, f) => { const b = document.getElementById(x); if (b) b.onclick = f; };
+      on("ndOpen", () => { ndOpen = ""; silaCard(el, today); });
+      el.querySelectorAll("[data-nd]").forEach((b) => (b.onclick = () => { const r = b.dataset.nd; if (r === "czas" || r === "ochota") { ndOpen = r; silaCard(el, today); } else putSkip(r); }));
+      on("ndMini", async () => { ndOpen = null; await F.setDoc(stRef, { mini: id }, { merge: true }); silaCard(el, today); });
+      on("ndSkip", () => putSkip(ndOpen));
+      on("miniOff", async () => { await F.setDoc(stRef, { mini: F.deleteField() }, { merge: true }); silaCard(el, today); });
       el.querySelectorAll(".sets .check").forEach((b) => (b.onclick = async () => {
         const k = b.dataset.k, i = +b.dataset.i, arr = [...setsOf(k)]; arr[i] = !arr[i];
         const np = { ...prog, [k]: arr };
         await F.setDoc(stRef, { today: { date: id, sets: np } }, { merge: true });
         if (arr[i]) restEnd = Date.now() + REST * 1000;
-        const all = SILA.every((e) => (np[e.k] || []).filter(Boolean).length === SILA_SETS);
+        const all = LIST.every((e) => (np[e.k] || []).slice(0, NSETS).filter(Boolean).length === NSETS);
         if (all) return finish();
         silaCard(el, today);
       }));
