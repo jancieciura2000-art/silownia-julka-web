@@ -383,6 +383,94 @@ function whyCard() {
   }).catch(() => {});
 }
 
+// ---------- kamienie milowe i miesiąc (jak w apce Janka): liczone z jej danych, data pierwszego razu zostaje ----------
+const MILES = [
+  ["sila1", "Pierwszy trening siły", (x) => x.tr >= 1],
+  ["sila10", "10 treningów siły", (x) => x.tr >= 10],
+  ["sila25", "25 treningów siły", (x) => x.tr >= 25],
+  ["seria4", "4 tygodnie treningów z rzędu", (x) => x.streak >= 4],
+  ["sweet7", "7 wieczorów z rzędu bez słodyczy", (x) => x.sweetRun >= 7],
+  ["sweet20", "20 wieczorów bez słodyczy", (x) => x.sweetHeld >= 20],
+  ["kg1", "−1 kg (średnia 7 dni)", (x) => x.kgDown >= 1],
+  ["kg3", "−3 kg (średnia 7 dni)", (x) => x.kgDown >= 3],
+  ["kg5", "−5 kg (średnia 7 dni)", (x) => x.kgDown >= 5],
+  ["cm2", "−2 cm w pasie", (x) => x.cmDown >= 2],
+  ["cm5", "−5 cm w pasie", (x) => x.cmDown >= 5],
+];
+async function stats() {
+  const U = (c) => F.collection(db, "users", user.uid, c);
+  const since = iso(addDays(new Date(), -400));
+  const [st, sw, ws, wa, lg] = await Promise.all([
+    F.getDoc(F.doc(db, "users", user.uid, "strength", "state")).catch(() => null),
+    F.getDocs(F.query(U("sweets"), F.where(F.documentId(), ">=", since))).catch(() => null),
+    F.getDocs(F.query(U("weights"), F.where(F.documentId(), ">=", since))).catch(() => null),
+    F.getDocs(F.query(U("waist"), F.where(F.documentId(), ">=", since))).catch(() => null),
+    F.getDocs(F.query(U("log"), F.where(F.documentId(), ">=", iso(addDays(new Date(), -62))))).catch(() => null),
+  ]);
+  const dates = st?.data()?.dates || [];
+  const swm = Object.fromEntries((sw?.docs || []).map((d) => [d.id, d.data().held]));
+  const sweetDays = Object.keys(swm).sort();
+  let run = 0, best = 0, prev = null;
+  for (const d of sweetDays) { if (swm[d] && prev && iso(addDays(new Date(prev + "T12:00:00"), 1)) === d && swm[prev]) run++; else run = swm[d] ? 1 : 0; best = Math.max(best, run); prev = d; }
+  const wpts = (ws?.docs || []).map((d) => ({ t: new Date(d.id + "T12:00:00").getTime(), v: d.data().kg, id: d.id })).filter((x) => x.v);
+  // Spadek: pierwsza waga vs najniższa średnia 7 dni (pojedyncze ważenie nie liczy się do kamienia).
+  let minAvg = null;
+  wpts.forEach((p, i) => { const w = wpts.slice(0, i + 1).filter((x) => x.t > p.t - 7 * 864e5); if (w.length >= 3) { const a = w.reduce((s2, x) => s2 + x.v, 0) / w.length; minAvg = minAvg == null ? a : Math.min(minAvg, a); } });
+  const cpts = (wa?.docs || []).map((d) => ({ id: d.id, v: d.data().cm })).filter((x) => x.v);
+  const lgm = Object.fromEntries((lg?.docs || []).map((d) => [d.id, d.data()]));
+  return {
+    dates, swm, wpts, cpts, lgm,
+    tr: dates.length, streak: silaStreak(dates), sweetRun: best, sweetHeld: Object.values(swm).filter(Boolean).length,
+    kgDown: wpts.length && minAvg != null ? wpts[0].v - minAvg : 0,
+    cmDown: cpts.length > 1 ? cpts[0].v - Math.min(...cpts.map((x) => x.v)) : 0,
+  };
+}
+// Zapisuje datę pierwszego osiągnięcia; zwraca wszystkie zdobyte {key: data}.
+async function milesUpdate(x) {
+  const ref = F.doc(db, "users", user.uid, "settings", "main");
+  const got = (await F.getDoc(ref).catch(() => null))?.data()?.miles || {};
+  const today = iso(new Date()), add = {};
+  MILES.forEach(([k, , ok]) => { if (!got[k] && ok(x)) add[k] = today; });
+  if (Object.keys(add).length) await F.setDoc(ref, { miles: add }, { merge: true }).catch(() => {});
+  return { ...got, ...add };
+}
+function milesCard(el, x, got) {
+  const done = MILES.filter(([k]) => got[k]), next = MILES.filter(([k]) => !got[k]).slice(0, 3);
+  el.innerHTML = `<div class="card"><h2>Kamienie milowe · ${done.length} z ${MILES.length}</h2>
+    ${done.length ? done.sort((a, b) => (got[b[0]] > got[a[0]] ? 1 : -1)).map(([k, t]) => { const d = new Date(got[k] + "T12:00:00"); return `<div class="row"><div class="grow">★ ${esc(t)}</div><div class="kcal">${d.getDate()}.${String(d.getMonth() + 1).padStart(2, "0")}</div></div>`; }).join("") : `<p class="small" style="margin:0">Pierwszy kamień przyjdzie szybko: jeden trening siły albo tydzień wieczorów bez słodyczy.</p>`}
+    ${next.length ? `<p class="small" style="margin:10px 0 0">Następne: ${next.map(([, t]) => esc(t)).join(" · ")}</p>` : ""}</div>`;
+}
+const MON = ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"];
+function monthCard(el, x) {
+  const t = new Date(), m0 = iso(new Date(t.getFullYear(), t.getMonth(), 1));
+  const inM = (id) => id >= m0 && id <= iso(t);
+  const tr = x.dates.filter(inM).length;
+  const sw = Object.entries(x.swm).filter(([d]) => inM(d)), held = sw.filter(([, v]) => v).length;
+  const logs = Object.entries(x.lgm).filter(([d]) => inM(d)).map(([, v]) => v);
+  const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+  const sleep = avg(logs.map((l) => l.sleep).filter((v) => v != null)), steps = avg(logs.map((l) => l.steps).filter((v) => v != null));
+  const water = logs.filter((l) => (l.water || 0) >= WATER_GOAL).length;
+  const wm = x.wpts.filter((p) => inM(p.id)), cm = x.cpts.filter((p) => inM(p.id));
+  const lines = [
+    tr ? `Siła: <b>${tr}</b> ${tr === 1 ? "trening" : tr < 5 ? "treningi" : "treningów"}` : null,
+    sw.length ? `Wieczory bez słodyczy: <b>${held} z ${sw.length}</b>` : null,
+    sleep != null ? `Sen średnio: <b>${fmt1(sleep)} h</b>` : null,
+    steps != null ? `Kroki średnio: <b>${Math.round(steps).toLocaleString("pl-PL")}</b>` : null,
+    water ? `Dni z pełną wodą: <b>${water}</b>` : null,
+    wm.length > 1 ? `Waga w tym miesiącu: <b>${sign(wm[wm.length - 1].v - wm[0].v)} kg</b>` : null,
+    cm.length > 1 ? `Pas: <b>${sign(cm[cm.length - 1].v - cm[0].v)} cm</b>` : null,
+  ].filter(Boolean);
+  el.innerHTML = lines.length ? `<div class="card"><h2>${MON[t.getMonth()][0].toUpperCase() + MON[t.getMonth()].slice(1)} w liczbach</h2>${lines.map((l) => `<div class="row"><div class="grow">${l}</div></div>`).join("")}</div>` : "";
+}
+// Na Dziś: świeży kamień (do 3 dni) jako gratulacje.
+function freshMile(el) {
+  F.getDoc(F.doc(db, "users", user.uid, "settings", "main")).then((s) => {
+    const got = s.data()?.miles || {}, lim = iso(addDays(new Date(), -2));
+    const f = MILES.filter(([k]) => got[k] && got[k] >= lim).pop();
+    el.innerHTML = f ? `<div class="card hero"><div style="font-size:34px">★</div><div class="grow"><h2>Nowy kamień milowy</h2><div>${esc(f[1])}</div></div></div>` : "";
+  }).catch(() => {});
+}
+
 // ---------- pas (prywatnie): raz w tygodniu, rano ----------
 function waistCard() {
   const el = document.getElementById("waist"); if (!el) return;
@@ -438,11 +526,12 @@ function viewDzis() {
   const today = new Date();
   const d = addDays(today, dayIdx), id = iso(d);
   const chips = [...Array(7)].map((_, i) => `<button class="chip ${i === dayIdx ? "on" : ""}" data-i="${i}">${dayLabel(addDays(today, i), i)}</button>`).join("");
-  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="why"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
+  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="why"></div><div id="mile"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
   if (dayIdx === 0) silaCard(document.getElementById("sila"), today);
   if (dayIdx === 0) meetCard(document.getElementById("meet"));
   if (dayIdx === 0) weighCard(document.getElementById("weigh"), today);
   if (dayIdx === 0) whyLine(document.getElementById("why"));
+  if (dayIdx === 0) { freshMile(document.getElementById("mile")); if (!sessionStorage.getItem("milesChk")) { try { sessionStorage.setItem("milesChk", "1"); } catch {} stats().then(milesUpdate).then(() => freshMile(document.getElementById("mile") || document.createElement("i"))).catch(() => {}); } }
   let radarOn = false;
   app$.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { dayIdx = +b.dataset.i; render(); }));
   // Wspólny progres: zamiana posiłku (swojego albo Janka, gdy pozwoli) idzie prośbą do apki Janka, która ją wprowadza.
@@ -570,7 +659,7 @@ function viewPostepy() {
   if (seg === "jas") {
     shell("Progres", "", `${segs}<div id="janek"><div class="card small">Ładowanie…</div></div><div id="plan"></div><div id="edits"></div>`);
   } else {
-    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="waist"></div><div id="silaHist"></div><div id="sweetHist"></div><div id="whySet"></div><div id="silaSet"></div><div id="shareSet"></div>`);
+    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="waist"></div><div id="silaHist"></div><div id="sweetHist"></div><div id="miles"></div><div id="month"></div><div id="whySet"></div><div id="silaSet"></div><div id="shareSet"></div>`);
   }
   app$.querySelectorAll("[data-seg]").forEach((b) => (b.onclick = () => { seg = b.dataset.seg; localStorage.setItem("seg", seg); render(); }));
   if (seg === "jas") return viewJas();
@@ -641,6 +730,7 @@ function histCards() {
 
 function viewJa() {
   histCards(); waistCard(); whyCard();
+  stats().then(async (x) => { const got = await milesUpdate(x); const a = document.getElementById("miles"), b = document.getElementById("month"); if (a) milesCard(a, x, got); if (b) monthCard(b, x); }).catch((e) => console.warn("stats", e?.message));
   applyJanekEdits().then((l) => { const el = document.getElementById("fromJ"); if (el && l.length) el.innerHTML = `<div class="card"><h2>Janek zmienił</h2>${l.map((t) => `<p class="small" style="margin:4px 0">${esc(t)}</p>`).join("")}</div>`; }).catch(() => {});
   const settings = F.doc(db, "users", user.uid, "settings", "main");
   let share = false, ws = [];
