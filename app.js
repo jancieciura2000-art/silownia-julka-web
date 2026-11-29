@@ -141,6 +141,62 @@ async function applyJanekEdits() {
   }
   return done;
 }
+// ---------- schematy ruchu (jak w apce Janka): ludzik kreską w 2–3 klatkach, offline, szkic, nie instrukcja ----------
+const MV = { SHIN: 0.22, THIGH: 0.22, TORSO: 0.28, UP: 0.15, FORE: 0.14, NECK: 0.085, FLOOR: 0.92 };
+const mvIk = (r, t, l1, l2, pref) => {
+  const vx = t[0] - r[0], vy = t[1] - r[1], len = Math.hypot(vx, vy) || 1e-9;
+  const d = Math.min(Math.max(len, Math.abs(l1 - l2) + 1e-6), l1 + l2 - 1e-6), ux = vx / len, uy = vy / len;
+  const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  const m = [r[0] + ux * a, r[1] + uy * a], c1 = [m[0] - uy * h, m[1] + ux * h], c2 = [m[0] + uy * h, m[1] - ux * h];
+  const sc = (c) => (c[0] - m[0]) * pref[0] + (c[1] - m[1]) * pref[1];
+  return sc(c1) >= sc(c2) ? c1 : c2;
+};
+const mvDir = (deg) => [Math.sin((deg * Math.PI) / 180), -Math.cos((deg * Math.PI) / 180)];
+function mvBody([ax, ay, hx, hy, t, wx, wy, kp, ep]) {
+  const A = [ax, ay], K = mvIk(A, [hx, hy], MV.SHIN, MV.THIGH, kp);
+  const hl = Math.hypot(hx - K[0], hy - K[1]) || 1, Hp = [K[0] + ((hx - K[0]) / hl) * MV.THIGH, K[1] + ((hy - K[1]) / hl) * MV.THIGH];
+  const d = mvDir(t), S = [Hp[0] + d[0] * MV.TORSO, Hp[1] + d[1] * MV.TORSO], Hd = [S[0] + d[0] * MV.NECK, S[1] + d[1] * MV.NECK];
+  const E = mvIk(S, [wx, wy], MV.UP, MV.FORE, ep), el = Math.hypot(wx - E[0], wy - E[1]) || 1, W = [E[0] + ((wx - E[0]) / el) * MV.FORE, E[1] + ((wy - E[1]) / el) * MV.FORE];
+  return { A, K, Hp, S, Hd, E, W, T: [ax + 0.075, ay] };
+}
+const F_ = [1, 0], U_ = [0, -1], D_ = [0, 1];
+const MOVES = {
+  goblet: { props: ["floor"], frames: [["start", [0.5, 0.92, 0.5, 0.48, 3, 0.56, 0.3, F_, D_]], ["dół", [0.5, 0.92, 0.42, 0.7, 25, 0.6, 0.52, F_, D_]]],
+    checks: ["Hantel przy mostku, łokcie w dół", "Kolana w stronę palców, pięty na ziemi"] },
+  thrust: { props: ["floor", "sofa"], frames: [["dół", [0.72, 0.92, 0.5, 0.78, -50.7, 0.5, 0.72, U_, U_]], ["góra", [0.72, 0.92, 0.563, 0.603, -90, 0.56, 0.55, [0.3, -1], U_]]],
+    checks: ["Łopatki na kanapie, hantel na biodrach", "Na górze barki, biodra i kolana w linii, pośladki spięte"] },
+  row: { props: ["floor"], frames: [["start", [0.5, 0.92, 0.4, 0.52, 65, 0.63, 0.69, F_, F_]], ["góra", [0.5, 0.92, 0.4, 0.52, 65, 0.53, 0.52, F_, [-0.6, -1]]]],
+    checks: ["Druga ręka oparta o krzesło, plecy proste", "Hantel do biodra, łokieć w tył"] },
+  pushup: { props: ["floor", "blat"], frames: [["start", [0.08, 0.92, 0.44, 0.668, 55, 0.88, 0.58, U_, F_]], ["dół", [0.08, 0.92, 0.4755, 0.727, 64, 0.88, 0.58, U_, D_]]],
+    checks: ["Ciało jak deska od pięt do głowy", "Klatka do krawędzi blatu, łokcie lekko przy ciele"] },
+};
+function moveSvg(k, f) {
+  const m = MOVES[k]; if (!m) return "";
+  const L = (a, b, c, w) => `<line x1="${a[0].toFixed(3)}" y1="${a[1].toFixed(3)}" x2="${b[0].toFixed(3)}" y2="${b[1].toFixed(3)}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`;
+  const fig = (b, c, w) => L(b.T, [b.A[0] - 0.015, b.A[1]], c, w) + L(b.A, b.K, c, w) + L(b.K, b.Hp, c, w) + L(b.Hp, b.S, c, w) + L(b.S, b.E, c, w) + L(b.E, b.W, c, w) +
+    `<circle cx="${b.Hd[0].toFixed(3)}" cy="${b.Hd[1].toFixed(3)}" r="0.048" fill="none" stroke="${c}" stroke-width="${w}"/>`;
+  let out = "";
+  if (m.props.includes("floor")) out += L([0.03, 0.926], [0.97, 0.926], "var(--muted)", 0.008);
+  if (m.props.includes("sofa")) out += `<rect x="0.02" y="0.64" width="0.27" height="0.28" rx="0.03" fill="var(--s3)"/>`;
+  if (m.props.includes("blat")) out += `<rect x="0.86" y="0.58" width="0.14" height="0.34" fill="var(--s3)"/>`;
+  m.frames.forEach((fr, i) => { if (i !== f) out += fig(mvBody(fr[1]), "var(--muted)", 0.016).replaceAll("<line", '<line opacity="0.3"').replace("<circle", '<circle opacity="0.3"'); });
+  const b = mvBody(m.frames[f][1]);
+  if (k !== "pushup") out += `<circle cx="${b.W[0].toFixed(3)}" cy="${b.W[1].toFixed(3)}" r="0.035" fill="var(--train)"/>`;
+  out = out + fig(b, "var(--fg)", 0.022);
+  return `<svg viewBox="0 -0.05 1 1.0" style="width:70%;max-width:260px;display:block;margin:4px auto" role="img" aria-label="Schemat: ${esc(m.frames[f][0])}">${out}</svg>`;
+}
+let moveOpen = null, moveFrame = 0;
+function moveBox(k) {
+  const m = MOVES[k]; if (!m || moveOpen !== k) return "";
+  return `<div class="movebox" data-mv="${k}" style="padding:6px 0 10px">${moveSvg(k, moveFrame)}
+    <div class="chips" style="justify-content:center">${m.frames.map((fr, i) => `<button class="chip ${i === moveFrame ? "on" : ""}" data-mvf="${i}">${i + 1}. ${fr[0]}</button>`).join("")}</div>
+    ${m.checks.map((c, i) => `<div class="small">${i + 1}. ${esc(c)}</div>`).join("")}<div class="small" style="opacity:.7;margin-top:4px">Szkic, nie instrukcja.</div></div>`;
+}
+function moveWire(el, redraw) {
+  el.querySelectorAll("[data-mvk]").forEach((b) => (b.onclick = () => { moveOpen = moveOpen === b.dataset.mvk ? null : b.dataset.mvk; moveFrame = 0; redraw(); }));
+  el.querySelectorAll("[data-mvf]").forEach((b) => (b.onclick = () => { moveFrame = +b.dataset.mvf; redraw(); }));
+  el.querySelectorAll(".movebox svg").forEach((s) => (s.onclick = () => { moveFrame = (moveFrame + 1) % MOVES[moveOpen].frames.length; redraw(); }));
+}
 const SILA_SETS = 3, REST = 75;
 const MINI_EX = ["goblet", "thrust"];
 const SKIP_REASONS = { zmeczona: "Zmęczona", boli: "Coś boli", czas: "Brak czasu", ochota: "Nie chce mi się" };
@@ -208,8 +264,8 @@ function silaCard(el, today) {
       el.innerHTML = `<div class="card"><h2>Siła</h2><p class="small" style="margin:0">W tym tygodniu już ${thisWeek} razy. Wystarczy, odpoczynek też buduje.</p></div>`;
     } else {
       const rows = LIST.map((e) => { const x = state[e.k], sets = setsOf(e.k);
-        return `<div class="row"><div class="grow">${esc(e.n)}<div class="small">${x.reps} powt.${x.kg ? ` · ${x.kg} kg` : x.lower ? ` · blat niżej ×${x.lower}` : ""}</div></div>
-          <div class="sets">${sets.map((on, i) => `<button class="check ${on ? "on" : ""}" data-k="${e.k}" data-i="${i}" aria-label="Seria ${i + 1}">${on ? "✓" : i + 1}</button>`).join("")}</div></div>`; }).join("");
+        return `<div class="row"><div class="grow">${esc(e.n)} <button class="link" data-mvk="${e.k}" style="padding:0 4px;font-size:13px">${moveOpen === e.k ? "ukryj" : "jak?"}</button><div class="small">${x.reps} powt.${x.kg ? ` · ${x.kg} kg` : x.lower ? ` · blat niżej ×${x.lower}` : ""}</div></div>
+          <div class="sets">${sets.map((on, i) => `<button class="check ${on ? "on" : ""}" data-k="${e.k}" data-i="${i}" aria-label="Seria ${i + 1}">${on ? "✓" : i + 1}</button>`).join("")}</div></div>${moveBox(e.k)}`; }).join("");
       const weekSkips = Object.keys(data.skips || {}).filter((d) => d >= iso(monday(today)) && d < id).length;
       const notToday = doneN || mini ? "" : `<div id="nd" style="margin-top:8px">${ndOpen == null ? `<button class="link" id="ndOpen">Nie dziś?</button>` : ndOpen === "" ? `<p class="small" style="margin:0 0 6px">Co jest?</p><div class="chips">${Object.entries(SKIP_REASONS).map(([k, t]) => `<button class="chip" data-nd="${k}">${t}</button>`).join("")}</div>` :
         `<p class="small" style="margin:0 0 8px">${ndOpen === "czas" ? "Wersja minimum zajmie 8 minut i seria tygodni nie pęknie." : "Najtrudniej zacząć. Zrób wersję minimum, a jak się rozkręcisz, dokończ resztę."}${weekSkips ? ` To ${weekSkips + 1}. odpuszczenie w tym tygodniu.` : ""}</p>
@@ -237,6 +293,7 @@ function silaCard(el, today) {
         silaCard(el, today);
       }));
       document.getElementById("silaDone").onclick = finish;
+      moveWire(el, () => silaCard(el, today));
       // Odliczanie przerwy po odhaczeniu serii.
       clearInterval(restTimer);
       const tick = () => { const r = document.getElementById("rest"); if (!r) return clearInterval(restTimer); const left = Math.ceil((restEnd - Date.now()) / 1000);
@@ -409,8 +466,9 @@ function viewTydzien() {
 }
 
 // ---------- Co nowego (jak w apce Janka): raz po każdej większej zmianie strony ----------
-const NEWS_V = 28;
+const NEWS_V = 29;
 const NEWS = [
+  "Przy każdym ćwiczeniu siły „jak?”: ludzik kreską pokazuje ruch w 2 klatkach i 2 rzeczy, na które uważać. Stuknij rysunek, żeby zmienić klatkę.",
   "Przed treningiem siły widać, o której skończysz, i krótką rozgrzewkę.",
   "Po treningu siły podsumowanie: który to trening, ile w tym tygodniu i co następnym razem idzie w górę.",
   "W Progresie „Twój rok”: kalendarz z treningami siły i wieczorami bez słodyczy. Stuknij dzień, żeby zobaczyć szczegóły.",
