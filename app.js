@@ -119,12 +119,35 @@ const silaStreak = (dates) => {
   return n;
 };
 const silaOkDay = (shift, prevShift) => !(prevShift && /noc/i.test(prevShift)) && !(shift && /(dzien|dzień|noc)/i.test(shift));
-async function silaPublish(dates, share) {
+async function silaPublish(dates, share, ex) {
   const ref = H("progress", "julka");
   // lastWeek: poniedziałek ostatniego treningu, żeby u Janka seria gasła sama, gdy Julka przestanie (QA AAU5).
   const last = [...dates].sort().pop();
-  if (share) await F.setDoc(ref, { strengthWeeks: silaStreak(dates), lastWeek: last ? iso(monday(new Date(last + "T12:00:00"))) : F.deleteField(), updated: Date.now() }, { merge: true }).catch(() => {});
-  else await F.setDoc(ref, { strengthWeeks: F.deleteField(), lastWeek: F.deleteField() }, { merge: true }).catch(() => {});
+  // Wspólny progres: przy udostępnieniu Janek widzi też jej ćwiczenia (powtórzenia, ciężar).
+  const plan = ex ? SILA.map((e) => ({ k: e.k, n: e.n, reps: ex[e.k].reps, kg: ex[e.k].kg, lower: ex[e.k].lower || 0 })) : null;
+  if (share) await F.setDoc(ref, { strengthWeeks: silaStreak(dates), lastWeek: last ? iso(monday(new Date(last + "T12:00:00"))) : F.deleteField(), ...(plan ? { plan } : {}), updated: Date.now() }, { merge: true }).catch(() => {});
+  else await F.setDoc(ref, { strengthWeeks: F.deleteField(), lastWeek: F.deleteField(), plan: F.deleteField() }, { merge: true }).catch(() => {});
+}
+// Zmiany od Janka w jej sile: tylko gdy Julka pozwoli („Janek może zmieniać mój trening”), inaczej odrzucone.
+async function applyJanekEdits() {
+  const cfg = (await F.getDoc(F.doc(db, "users", user.uid, "settings", "main")).catch(() => null))?.data() || {};
+  const q = await F.getDocs(F.query(HC("edits"), F.where("status", "==", "new"))).catch(() => null);
+  if (!q) return [];
+  const stRef = F.doc(db, "users", user.uid, "strength", "state");
+  const done = [];
+  for (const d of q.docs) {
+    const e = d.data();
+    if (e.by !== "Janek" || e.kind !== "strength") continue;
+    if (!cfg.allowEdit || !SILA.some((x) => x.k === e.k)) { await F.updateDoc(d.ref, { status: "rejected", doneAt: Date.now() }).catch(() => {}); continue; }
+    const st = (await F.getDoc(stRef)).data() || {};
+    const ex = silaState(st.ex);
+    ex[e.k] = { ...ex[e.k], reps: Math.max(5, Math.min(20, +e.reps || ex[e.k].reps)), kg: Math.max(0, Math.min(40, +e.kg || 0)) };
+    await F.setDoc(stRef, { ex }, { merge: true });
+    await F.updateDoc(d.ref, { status: "applied", doneAt: Date.now() }).catch(() => {});
+    if (cfg.shareStrength) await silaPublish(st.dates || [], true, ex);
+    done.push(e.text || "Janek zmienił ćwiczenie");
+  }
+  return done;
 }
 function silaCard(el, today) {
   const set = F.doc(db, "users", user.uid, "settings", "main");
@@ -149,7 +172,7 @@ function silaCard(el, today) {
       const next = Object.fromEntries(SILA.map((e) => [e.k, silaNext(state[e.k])]));
       const nd = [...new Set([...dates, iso(today)])].sort().slice(-120);
       await F.setDoc(stRef, { ex: next, dates: nd, prevEx: state, prevDay: iso(today) }, { merge: true });
-      await silaPublish(nd, !!cfg.shareStrength);
+      await silaPublish(nd, !!cfg.shareStrength, next);
       silaCard(el, today);
     };
     // Cofnięcie „Zrobione” z dziś: wraca poprzednia progresja (QA AAU5).
@@ -158,7 +181,7 @@ function silaCard(el, today) {
       if (st.data()?.prevDay !== iso(today)) return;
       const nd = dates.filter((x) => x !== iso(today));
       await F.setDoc(stRef, { ex: st.data().prevEx, dates: nd, prevEx: F.deleteField(), prevDay: F.deleteField() }, { merge: true });
-      await silaPublish(nd, !!cfg.shareStrength);
+      await silaPublish(nd, !!cfg.shareStrength, silaState(st.data().prevEx));
       silaCard(el, today);
     };
   }).catch(onErr);
@@ -203,18 +226,28 @@ function viewDzis() {
   if (dayIdx === 0) silaCard(document.getElementById("sila"), today);
   if (dayIdx === 0) meetCard(document.getElementById("meet"));
   app$.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { dayIdx = +b.dataset.i; render(); }));
-  unsubs.push(F.onSnapshot(H("days", id), (s) => {
-    const x = s.exists() ? s.data() : {};
+  // Wspólny progres: zamiana posiłku (swojego albo Janka, gdy pozwoli) idzie prośbą do apki Janka, która ją wprowadza.
+  let x = {}, allowJ = false, pend = [], open = null;
+  unsubs.push(F.onSnapshot(H("plans", "janek"), (s) => { allowJ = !!s.data()?.allowEdit; drawDay(); }, () => {}));
+  unsubs.push(F.onSnapshot(F.query(HC("edits"), F.where("kind", "==", "meal"), F.where("date", "==", id)), (s) => {
+    pend = s.docs.map((d) => d.data()).filter((e) => e.status === "new" || (e.status === "rejected" && Date.now() - (e.doneAt || 0) < 864e5));
+    drawDay();
+  }, () => {}));
+  const altsBox = (who, m) => open !== who + m.slot ? "" : `<div class="alts">${(m.alts || []).length ? m.alts.map((a) => `<button class="chip" data-alt="${a.id}" data-who="${who}" data-slot="${esc(m.slot)}">${esc(a.name)} · ≈ ${Math.round(a.kcal)} kcal</button>`).join("") : `<p class="small">Brak zamienników o podobnych kcal.</p>`}</div>`;
+  const pendTxt = (who, slot) => { const e = pend.find((p) => p.person === who && p.slot === slot); return !e ? "" : e.status === "new" ? `<div class="small">Zamiana czeka na apkę Janka: ${esc(e.name || "")}</div>` : `<div class="small err">Janek nie pozwala zmieniać jego posiłków.</div>`; };
+  unsubs.push(F.onSnapshot(H("days", id), (s) => { x = s.exists() ? s.data() : {}; drawDay(); }, onErr));
+  function drawDay() {
     const ju = x.julka?.meals || [], ja = x.janek?.meals || [], eaten = x.julkaEaten || {};
     const sum = ju.reduce((a, m) => a + (m.kcal || 0), 0), ate = ju.filter((m) => eaten[m.slot]).reduce((a, m) => a + (m.kcal || 0), 0);
     const shift = x.julkaShift ? `<span class="tag">${esc(x.julkaShift)}</span>` : "";
+    const swapBtn = (who, m) => m.mealId ? `<button class="del" data-swap="${who + esc(m.slot)}" aria-label="Zamień">⇄</button>` : "";
     const mine = ju.length ? ju.map((m) => `
       <div class="row ${eaten[m.slot] ? "done" : ""}">
         <button class="check ${eaten[m.slot] ? "on" : ""}" data-slot="${esc(m.slot)}" aria-label="Zjedzone">${eaten[m.slot] ? "✓" : ""}</button>
-        <div class="grow"><div class="small">${esc(m.label)}</div>${esc(m.name)}</div><div class="kcal">≈ ${Math.round(m.kcal || 0)} kcal</div>
-      </div>`).join("") : `<p class="small">Brak planu na ten dzień. Janek ustawia go w swojej apce.</p>`;
+        <div class="grow"><div class="small">${esc(m.label)}</div>${esc(m.name)}${pendTxt("julka", m.slot)}</div><div class="kcal">≈ ${Math.round(m.kcal || 0)} kcal</div>${swapBtn("julka", m)}
+      </div>${altsBox("julka", m)}`).join("") : `<p class="small">Brak planu na ten dzień. Janek ustawia go w swojej apce.</p>`;
     const his = ja.length ? ja.map((m) => `
-      <div class="row ${m.eaten ? "done" : ""}"><div class="grow"><div class="small">${esc(m.label)}</div>${esc(m.name)}</div><div class="kcal">${m.eaten ? "✓ " : ""}${Math.round(m.kcal || 0)} kcal</div></div>`).join("") : `<p class="small">Brak planu.</p>`;
+      <div class="row ${m.eaten ? "done" : ""}"><div class="grow"><div class="small">${esc(m.label)}</div>${esc(m.name)}${pendTxt("janek", m.slot)}</div><div class="kcal">${m.eaten ? "✓ " : ""}${Math.round(m.kcal || 0)} kcal</div>${allowJ && !m.eaten ? swapBtn("janek", m) : ""}</div>${altsBox("janek", m)}`).join("") : `<p class="small">Brak planu.</p>`;
     document.getElementById("days").innerHTML = `
       <div class="card"><h2>Moje posiłki${shift}</h2>${mine}${ju.length ? `<p class="small" style="margin:10px 0 0">Zjedzone ≈ ${Math.round(ate)} z ≈ ${Math.round(sum)} kcal (orientacyjnie)</p>` : ""}</div>
       <div class="card"><h2>Janek</h2>${his}</div>`;
@@ -222,7 +255,13 @@ function viewDzis() {
       const on = !eaten[b.dataset.slot];
       F.setDoc(H("days", id), { julkaEaten: { [b.dataset.slot]: on }, julkaEatenAt: Date.now() }, { merge: true });
     }));
-  }, onErr));
+    document.querySelectorAll("#days [data-swap]").forEach((b) => (b.onclick = () => { open = open === b.dataset.swap ? null : b.dataset.swap; drawDay(); }));
+    document.querySelectorAll("#days [data-alt]").forEach((b) => (b.onclick = async () => {
+      const name = b.textContent.split(" · ")[0];
+      await F.addDoc(HC("edits"), { kind: "meal", person: b.dataset.who, date: id, slot: b.dataset.slot, mealId: +b.dataset.alt, name, by: myName, at: Date.now(), status: "new" });
+      open = null; drawDay();
+    }));
+  }
 }
 
 function viewZakupy() {
@@ -294,14 +333,64 @@ function chart(points) {
 }
 const avg7 = (ws) => { if (!ws.length) return null; const last = ws[ws.length - 1].t; const w = ws.filter((x) => x.t > last - 7 * 864e5); return w.reduce((a, x) => a + x.v, 0) / w.length; };
 
+// ---------- wspólny progres: „Progres Jasia” i „Mój progres” ----------
+let seg = localStorage.getItem("seg") || "jas";
+const kgTxt = (v) => (v == null ? "" : ` · ${String(Math.round(v * 10) / 10).replace(".", ",")} kg`);
+const range = (a, b) => (a === b ? `${a}` : `${a}–${b}`);
 function viewPostepy() {
-  shell("Postępy", "", `<div id="janek"><div class="card small">Ładowanie…</div></div><div id="mine"></div><div id="silaSet"></div><div id="julka"></div>`);
+  const segs = `<div class="chips"><button class="chip ${seg === "jas" ? "on" : ""}" data-seg="jas">Progres Jasia</button><button class="chip ${seg === "ja" ? "on" : ""}" data-seg="ja">Mój progres</button></div>`;
+  if (seg === "jas") {
+    shell("Progres", "", `${segs}<div id="janek"><div class="card small">Ładowanie…</div></div><div id="plan"></div><div id="edits"></div>`);
+  } else {
+    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="silaSet"></div><div id="shareSet"></div>`);
+  }
+  app$.querySelectorAll("[data-seg]").forEach((b) => (b.onclick = () => { seg = b.dataset.seg; localStorage.setItem("seg", seg); render(); }));
+  if (seg === "jas") return viewJas();
+  viewJa();
+}
+
+function viewJas() {
+  let plan = null, pend = [];
+  const drawPlan = () => {
+    const el = document.getElementById("plan"); if (!el) return;
+    if (!plan) return (el.innerHTML = `<div class="card small">Plan Janka pojawi się po synchronizacji jego apki.</div>`);
+    const mine = Object.fromEntries(pend.map((e) => [e.peId, e]));
+    const can = !!plan.allowEdit;
+    el.innerHTML = `<div class="card"><h2>Plan Janka · ${esc(plan.name || "")}</h2>
+      ${plan.next ? `<p class="small">Następny trening: <b>${esc(plan.next)}</b></p>` : ""}
+      ${(plan.days || []).map((d) => `<h3 style="margin:12px 0 4px;font-size:15px">${esc(d.name)}${d.weekday ? ` <span class="tag">${DAYS[d.weekday % 7]}</span>` : ""}</h3>
+        ${(d.ex || []).map((x) => { const p = mine[x.id] || {}; const st = p.sets ?? x.sets, mn = p.min ?? x.min, mx = p.max ?? x.max;
+          return `<div class="row"><div class="grow">${esc(x.name)}<div class="small">${st} × ${range(mn, mx)}${x.sec ? " s" : ""}${kgTxt(x.kg)}${mine[x.id] ? " · zmiana czeka na apkę Janka" : ""}</div></div>
+          ${can ? `<button class="del" data-pe="${x.id}" data-f="sets" data-d="-1" aria-label="Mniej serii">−</button><button class="del" data-pe="${x.id}" data-f="sets" data-d="1" aria-label="Więcej serii">+</button>
+          <button class="del" data-pe="${x.id}" data-f="reps" data-d="-1" aria-label="Mniej powtórzeń">↓</button><button class="del" data-pe="${x.id}" data-f="reps" data-d="1" aria-label="Więcej powtórzeń">↑</button>` : ""}</div>`; }).join("")}`).join("")}
+      <p class="small" style="margin-top:10px">${can ? "± zmienia serie, ↑↓ zakres powtórzeń. Ciężar liczy apka Janka. Janek dostaje powiadomienie i może cofnąć." : "Janek nie włączył zmian w swoim planie (Ustawienia → Wspólny dom)."}</p></div>`;
+    el.querySelectorAll("[data-pe]").forEach((b) => (b.onclick = async () => {
+      const id = +b.dataset.pe, dd = +b.dataset.d;
+      const x = plan.days.flatMap((d) => d.ex || []).find((e) => e.id === id); if (!x) return;
+      const p = mine[id] || {}; let st = p.sets ?? x.sets, mn = p.min ?? x.min, mx = p.max ?? x.max;
+      if (b.dataset.f === "sets") st = Math.max(1, Math.min(10, st + dd)); else { mn = Math.max(1, mn + dd); mx = Math.max(mn, mx + dd); }
+      const prev = pend.find((e) => e.peId === id);
+      const data = { kind: "plan", peId: id, sets: st, min: mn, max: mx, by: myName, at: Date.now(), status: "new" };
+      if (prev?._id) await F.setDoc(H("edits", prev._id), data); else await F.addDoc(HC("edits"), data);
+    }));
+  };
+  unsubs.push(F.onSnapshot(H("plans", "janek"), (s) => { plan = s.data() || null; drawPlan(); }, onErr));
+  unsubs.push(F.onSnapshot(F.query(HC("edits"), F.where("kind", "==", "plan"), F.where("status", "==", "new")), (s) => { pend = s.docs.map((d) => ({ _id: d.id, ...d.data() })); drawPlan(); }, () => {}));
+  unsubs.push(F.onSnapshot(F.query(HC("edits"), F.where("by", "==", myName)), (s) => {
+    const el = document.getElementById("edits"); if (!el) return;
+    const l = s.docs.map((d) => d.data()).filter((e) => e.status !== "new").sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 5);
+    el.innerHTML = l.length ? `<div class="card"><h2>Moje zmiany u Janka</h2>${l.map((e) => `<div class="row"><div class="grow small">${esc(e.text || e.name || "Zmiana")}</div><div class="kcal">${e.status === "applied" ? "✓" : "✕"}</div></div>`).join("")}</div>` : "";
+  }, () => {}));
   unsubs.push(F.onSnapshot(H("progress", "janek"), (s) => {
     const p = s.data();
     document.getElementById("janek").innerHTML = `<div class="card"><h2>Janek</h2>${p ? `
       ${p.change != null ? `<div class="big ${p.change < 0 ? "good" : ""}">${sign(p.change)} kg</div><p class="small">od startu, średnia 7 dni ${p.avg7 != null ? fmt1(p.avg7) + " kg" : ""}</p>` : ""}
       ${(p.lines || []).map((l) => `<div class="row"><div class="grow">${esc(l)}</div></div>`).join("")}` : `<p class="small">Janek jeszcze nie zsynchronizował apki.</p>`}</div>`;
   }, onErr));
+}
+
+function viewJa() {
+  applyJanekEdits().then((l) => { const el = document.getElementById("fromJ"); if (el && l.length) el.innerHTML = `<div class="card"><h2>Janek zmienił</h2>${l.map((t) => `<p class="small" style="margin:4px 0">${esc(t)}</p>`).join("")}</div>`; }).catch(() => {});
   const settings = F.doc(db, "users", user.uid, "settings", "main");
   let share = false, ws = [];
   const draw = () => {
@@ -310,7 +399,7 @@ function viewPostepy() {
       ${a != null ? `<div class="big">${fmt1(a)} kg</div><p class="small">średnia 7 dni${first != null && ws.length > 1 ? ` · ${sign(a - first)} kg od pierwszego wpisu` : ""}</p>` : `<p class="small">Wpisz wagę rano, na czczo. Nikt jej nie widzi, dopóki sama nie włączysz.</p>`}
       ${chart(ws)}
       <div class="addrow" style="margin-top:10px"><input id="kg" type="number" inputmode="decimal" step="0.1" placeholder="Waga dziś (kg)"><button class="btn" id="kgb">Zapisz</button></div>
-      <div class="toggle" style="margin-top:14px"><div><div>Pokaż Jankowi</div><div class="small">Tylko średnią i zmianę, bez pojedynczych ważeń.</div></div><button class="sw ${share ? "on" : ""}" id="share" aria-label="Pokaż Jankowi"></button></div>
+      <div class="toggle" style="margin-top:14px"><div><div>Pokaż Jankowi</div><div class="small">Średnią, zmianę i wykres tygodni, bez pojedynczych ważeń.</div></div><button class="sw ${share ? "on" : ""}" id="share" aria-label="Pokaż Jankowi"></button></div>
     </div>`;
     document.getElementById("kgb").onclick = async () => {
       const v = parseFloat(String(document.getElementById("kg").value).replace(",", "."));
@@ -320,16 +409,31 @@ function viewPostepy() {
     document.getElementById("share").onclick = async () => {
       share = !share;
       await F.setDoc(settings, { shareWeight: share }, { merge: true });
-      if (!share) await F.setDoc(H("progress", "julka"), { avg7: F.deleteField(), change: F.deleteField() }, { merge: true }).catch(() => {});
+      if (!share) await F.setDoc(H("progress", "julka"), { avg7: F.deleteField(), change: F.deleteField(), series: F.deleteField() }, { merge: true }).catch(() => {});
       publish();
     };
   };
   const publish = () => {
     if (!share || !ws.length) return;
     const a = avg7(ws);
-    F.setDoc(H("progress", "julka"), { avg7: Math.round(a * 10) / 10, change: Math.round((a - ws[0].v) * 10) / 10, updated: Date.now() }, { merge: true });
+    // Wykres dla Janka: tylko średnie tygodniowe (12 tygodni), bez pojedynczych ważeń.
+    const wk = {}; ws.forEach((x) => { const k = iso(monday(new Date(x.t))); (wk[k] = wk[k] || []).push(x.v); });
+    const series = Object.keys(wk).sort().slice(-12).map((k) => ({ w: k, kg: Math.round((wk[k].reduce((s, v) => s + v, 0) / wk[k].length) * 10) / 10 }));
+    F.setDoc(H("progress", "julka"), { avg7: Math.round(a * 10) / 10, change: Math.round((a - ws[0].v) * 10) / 10, series, updated: Date.now() }, { merge: true });
   };
-  unsubs.push(F.onSnapshot(settings, (s) => { share = !!s.data()?.shareWeight; draw(); drawSila(s.data() || {}); }, onErr));
+  unsubs.push(F.onSnapshot(settings, (s) => { share = !!s.data()?.shareWeight; draw(); drawSila(s.data() || {}); drawShare(s.data() || {}); }, onErr));
+  // Wspólny progres: czy Janek może zmieniać jej trening (siła). Domyślnie nie; Julka włącza sama.
+  const drawShare = (cfg) => {
+    const el = document.getElementById("shareSet"); if (!el) return;
+    el.innerHTML = `<div class="card"><h2>Janek a mój plan</h2>
+      <div class="toggle"><div><div>Janek może zmieniać mój trening</div><div class="small">Powtórzenia i ciężar w ćwiczeniach siły. Zobaczysz, co zmienił. Posiłki ustawia i tak w swojej apce.</div></div><button class="sw ${cfg.allowEdit ? "on" : ""}" id="allowEd" aria-label="Janek może zmieniać"></button></div></div>`;
+    document.getElementById("allowEd").onclick = async () => {
+      const on = !cfg.allowEdit;
+      await F.setDoc(settings, { allowEdit: on }, { merge: true });
+      await F.setDoc(H("progress", "julka"), { allowEdit: on, updated: Date.now() }, { merge: true }).catch(() => {});
+      if (on) applyJanekEdits().catch(() => {});
+    };
+  };
   // Siła (R29): domyślnie wyłączona, Julka włącza sama; Janek widzi tylko serię tygodni i tylko po udostępnieniu.
   const drawSila = (cfg) => {
     const el = document.getElementById("silaSet"); if (!el) return;
@@ -343,7 +447,7 @@ function viewPostepy() {
       const on = !cfg.shareStrength;
       await F.setDoc(settings, { shareStrength: on }, { merge: true });
       const st = await F.getDoc(F.doc(db, "users", user.uid, "strength", "state")).catch(() => null);
-      await silaPublish(st?.data()?.dates || [], on);
+      await silaPublish(st?.data()?.dates || [], on, silaState(st?.data()?.ex));
     };
   };
   unsubs.push(F.onSnapshot(F.query(F.collection(db, "users", user.uid, "weights"), F.orderBy(F.documentId()), F.limitToLast(120)), (s) => {
