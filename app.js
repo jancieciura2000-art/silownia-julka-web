@@ -179,7 +179,18 @@ function silaCard(el, today) {
       restEnd = 0; silaCard(el, today);
     };
     if (doneToday) {
-      el.innerHTML = `<div class="card"><h2>Siła · zrobione ✓</h2><p style="margin:0">${streak >= 2 ? `Seria: <b>${streak} tyg.</b> z rzędu. ` : ""}Następnym razem: ${SILA.map((e) => `${esc(e.n.split(" ")[0].toLowerCase())} ${state[e.k].reps}${state[e.k].kg ? `×${state[e.k].kg} kg` : ""}`).join(", ")}.</p>
+      // Koniec treningu (jak w apce Janka): który to trening, tydzień, co poszło w górę.
+      const nr = dates.filter((x) => x <= id).length;
+      const ups = data.prevDay === id && data.prevEx ? SILA.map((e) => { const a = silaState(data.prevEx)[e.k], b = state[e.k];
+        if (b.kg > a.kg) return `${e.n}: ${a.kg || 0} → <b>${b.kg} kg</b>`;
+        if (b.reps > a.reps) return `${e.n}: ${a.reps} → <b>${b.reps} powt.</b>`;
+        if ((b.lower || 0) > (a.lower || 0)) return `${e.n}: blat niżej`;
+        return null; }).filter(Boolean) : [];
+      el.innerHTML = `<div class="card done"><h2>Siła · zrobione ✓</h2>
+        <div style="font-size:22px;font-weight:700;margin:2px 0 6px">${nr}. trening siły</div>
+        <p style="margin:0 0 6px">W tym tygodniu ${thisWeek} z ${SILA_WEEK}.${streak >= 2 ? ` Seria: <b>${streak} tyg.</b> z rzędu.` : ""}</p>
+        ${ups.length ? `<p class="small" style="margin:0 0 4px">Następnym razem więcej:</p>${ups.map((u) => `<div class="row"><div class="grow">↑ ${u}</div></div>`).join("")}` : ""}
+        <p class="small" style="margin:6px 0 0">Następnym razem: ${SILA.map((e) => `${esc(e.n.split(" ")[0].toLowerCase())} ${state[e.k].reps}${state[e.k].kg ? `×${state[e.k].kg} kg` : ""}`).join(", ")}.</p>
         ${data.prevDay === id && data.prevEx ? `<button class="btn ghost" id="silaUndo" style="margin-top:10px">Cofnij</button>` : ""}</div>`;
     } else if (skip && ok && thisWeek < SILA_WEEK) {
       el.innerHTML = `<div class="card"><h2>Siła · dziś odpuszczone</h2><p class="small" style="margin:0">${esc(SKIP_TXT[skip] || "")}</p><button class="link" id="skUndo">Jednak ćwiczę</button></div>`;
@@ -390,8 +401,9 @@ function viewTydzien() {
 }
 
 // ---------- Co nowego (jak w apce Janka): raz po każdej większej zmianie strony ----------
-const NEWS_V = 26;
+const NEWS_V = 27;
 const NEWS = [
+  "Po treningu siły podsumowanie: który to trening, ile w tym tygodniu i co następnym razem idzie w górę.",
   "W Progresie „Twój rok”: kalendarz z treningami siły i wieczorami bez słodyczy. Stuknij dzień, żeby zobaczyć szczegóły.",
   "W Zakupach zakładka Przepisy: wszystkie posiłki z planu na tydzień ze składem i przepisem.",
   "Wyzwanie miesiąca: jedno, z tego, co ostatnio szło najsłabiej. Za zrobione odznaka w Progresie.",
