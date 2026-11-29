@@ -58,7 +58,7 @@ function loginView(msg = "") {
     </form>`;
   document.getElementById("f").onsubmit = async (ev) => {
     ev.preventDefault();
-    const pw = document.getElementById("pw").value, go = document.getElementById("go"), err = document.getElementById("err");
+    const pw = document.getElementById("pw").value.trim(), go = document.getElementById("go"), err = document.getElementById("err");
     if (!pw) return (err.textContent = "Wpisz hasło.");
     go.disabled = true; go.textContent = "Sprawdzam…"; err.textContent = "";
     try { await A.signInWithEmailAndPassword(auth, await julkaEmail(pw), pw); }
@@ -388,7 +388,7 @@ function viewJa() {
   const draw = () => {
     const a = avg7(ws), first = ws[0]?.v;
     document.getElementById("mine").innerHTML = `<div class="card"><h2>Moja waga · tylko dla mnie</h2>
-      ${a != null ? `<div class="big">${fmt1(a)} kg</div><p class="small">średnia 7 dni${first != null && ws.length > 1 ? ` · ${sign(a - first)} kg od pierwszego wpisu` : ""}</p>` : `<p class="small">Wpisz wagę rano, na czczo. Nikt jej nie widzi, dopóki sama nie włączysz.</p>`}
+      ${a != null ? `<div class="big">${fmt1(a)} kg</div><p class="small">średnia 7 dni${first != null && ws.length > 1 ? ` · ${sign(a - first)} kg od pierwszego wpisu` : ""}</p>` : `<p class="small">Wpisz wagę rano, na czczo. W apce Janka pojawi się dopiero, gdy włączysz „Pokaż Jankowi”. Uwaga: Janek zna hasło do tej strony.</p>`}
       ${chart(ws)}
       <div class="addrow" style="margin-top:10px"><input id="kg" type="number" inputmode="decimal" step="0.1" placeholder="Waga dziś (kg)"><button class="btn" id="kgb">Zapisz</button></div>
       <div class="toggle" style="margin-top:14px"><div><div>Pokaż Jankowi</div><div class="small">Średnią, zmianę i wykres tygodni, bez pojedynczych ważeń.</div></div><button class="sw ${share ? "on" : ""}" id="share" aria-label="Pokaż Jankowi"></button></div>
