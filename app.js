@@ -390,8 +390,9 @@ function viewTydzien() {
 }
 
 // ---------- Co nowego (jak w apce Janka): raz po każdej większej zmianie strony ----------
-const NEWS_V = 25;
+const NEWS_V = 26;
 const NEWS = [
+  "W Progresie „Twój rok”: kalendarz z treningami siły i wieczorami bez słodyczy. Stuknij dzień, żeby zobaczyć szczegóły.",
   "W Zakupach zakładka Przepisy: wszystkie posiłki z planu na tydzień ze składem i przepisem.",
   "Wyzwanie miesiąca: jedno, z tego, co ostatnio szło najsłabiej. Za zrobione odznaka w Progresie.",
   "Przed zmianą karta „Do torby” z posiłkami na pracę, a przy każdym posiłku jego godzina.",
@@ -460,7 +461,7 @@ async function stats() {
     F.getDocs(F.query(U("waist"), F.where(F.documentId(), ">=", since))).catch(() => null),
     F.getDocs(F.query(U("log"), F.where(F.documentId(), ">=", iso(addDays(new Date(), -62))))).catch(() => null),
   ]);
-  const dates = st?.data()?.dates || [];
+  const dates = st?.data()?.dates || [], skips = st?.data()?.skips || {};
   const swm = Object.fromEntries((sw?.docs || []).map((d) => [d.id, d.data().held]));
   const sweetDays = Object.keys(swm).sort();
   let run = 0, best = 0, prev = null;
@@ -472,7 +473,7 @@ async function stats() {
   const cpts = (wa?.docs || []).map((d) => ({ id: d.id, v: d.data().cm })).filter((x) => x.v);
   const lgm = Object.fromEntries((lg?.docs || []).map((d) => [d.id, d.data()]));
   return {
-    dates, swm, wpts, cpts, lgm,
+    dates, skips, swm, wpts, cpts, lgm,
     tr: dates.length, streak: silaStreak(dates), sweetRun: best, sweetHeld: Object.values(swm).filter(Boolean).length,
     kgDown: wpts.length && minAvg != null ? wpts[0].v - minAvg : 0,
     cmDown: cpts.length > 1 ? cpts[0].v - Math.min(...cpts.map((x) => x.v)) : 0,
@@ -515,6 +516,32 @@ function monthCard(el, x) {
   ].filter(Boolean);
   el.innerHTML = lines.length ? `<div class="card"><h2>${MON[t.getMonth()][0].toUpperCase() + MON[t.getMonth()].slice(1)} w liczbach</h2>${lines.map((l) => `<div class="row"><div class="grow">${l}</div></div>`).join("")}</div>` : "";
 }
+// ---------- kalendarz roku (jak w Historii u Janka): siła, „Nie dziś”, kropka = wieczór bez słodyczy ----------
+function yearCal(el, x) {
+  const t = new Date(), mon = addDays(t, -((t.getDay() + 6) % 7)), start = addDays(mon, -52 * 7);
+  const tr = new Set(x.dates), sk = x.skips || {};
+  if (!x.dates.length && !Object.keys(x.swm).length) return (el.innerHTML = "");
+  const W = 53, C = 6, G = 1.2, cells = [];
+  let n = 0, held = 0, d = new Date(start);
+  for (let i = 0; i < W * 7; i++, d = addDays(d, 1)) {
+    if (d > t) break;
+    const id = iso(d), col = Math.floor(i / 7), row = i % 7;
+    const k = tr.has(id) ? "s" : sk[id] ? "k" : "";
+    if (k === "s") n++; if (x.swm[id]) held++;
+    cells.push(`<rect data-d="${id}" x="${col * (C + G)}" y="${row * (C + G)}" width="${C}" height="${C}" rx="1.3" class="yc ${k}"/>` +
+      (x.swm[id] ? `<circle cx="${col * (C + G) + C / 2}" cy="${row * (C + G) + C / 2}" r="1.1" class="ycd"/>` : ""));
+  }
+  el.innerHTML = `<div class="card"><h2>Twój rok</h2>
+    <svg viewBox="0 0 ${W * (C + G)} ${7 * (C + G)}" style="width:100%;display:block" role="img" aria-label="Kalendarz roku: ${n} treningów siły">${cells.join("")}</svg>
+    <p class="small" id="ycTxt" style="margin:8px 0 0">${n} ${plf(n, "trening", "treningi", "treningów")} siły i ${held} ${plf(held, "wieczór", "wieczory", "wieczorów")} bez słodyczy w ostatnim roku. Stuknij dzień.</p>
+    <p class="small" style="margin:4px 0 0"><span class="ycl s"></span> siła <span class="ycl k"></span> „Nie dziś” <span class="ycl"></span> wolne · kropka: bez słodyczy</p></div>`;
+  el.querySelectorAll("[data-d]").forEach((r) => (r.onclick = () => {
+    const id = r.dataset.d, dd = new Date(id + "T12:00:00");
+    document.getElementById("ycTxt").textContent = `${dd.getDate()}.${String(dd.getMonth() + 1).padStart(2, "0")}: ` +
+      [tr.has(id) ? "siła" : sk[id] ? "„Nie dziś”" : "bez treningu", x.swm[id] ? "wieczór bez słodyczy" : x.swm[id] === false ? "słodycze" : null].filter(Boolean).join(", ");
+  }));
+}
+
 // ---------- list na koniec tygodnia (jak niedzielny raport Janka, w jej wersji, bez AI) ----------
 // W niedzielę od 12:00 i w poniedziałek do 12:00: podsumowanie tygodnia i jedna rzecz na następny.
 async function weekLetter(el) {
@@ -850,7 +877,7 @@ function viewPostepy() {
   if (seg === "jas") {
     shell("Progres", "", `${segs}<div id="janek"><div class="card small">Ładowanie…</div></div><div id="plan"></div><div id="edits"></div>`);
   } else {
-    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="waist"></div><div id="silaHist"></div><div id="sweetHist"></div><div id="miles"></div><div id="badges"></div><div id="month"></div><div id="whySet"></div><div id="silaSet"></div><div id="shareSet"></div>`);
+    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="waist"></div><div id="silaHist"></div><div id="sweetHist"></div><div id="yearCal"></div><div id="miles"></div><div id="badges"></div><div id="month"></div><div id="whySet"></div><div id="silaSet"></div><div id="shareSet"></div>`);
   }
   app$.querySelectorAll("[data-seg]").forEach((b) => (b.onclick = () => { seg = b.dataset.seg; localStorage.setItem("seg", seg); render(); }));
   if (seg === "jas") return viewJas();
@@ -936,7 +963,7 @@ function histCards() {
 
 function viewJa() {
   histCards(); waistCard(); whyCard();
-  stats().then(async (x) => { const got = await milesUpdate(x); const a = document.getElementById("miles"), b = document.getElementById("month"); if (a) milesCard(a, x, got); if (b) monthCard(b, x); const c = await chState(x).catch(() => null); const e = document.getElementById("badges"); if (e) e.innerHTML = badgesLine(c); }).catch((e) => console.warn("stats", e?.message));
+  stats().then(async (x) => { const got = await milesUpdate(x); const a = document.getElementById("miles"), b = document.getElementById("month"); if (a) milesCard(a, x, got); if (b) monthCard(b, x); const yc = document.getElementById("yearCal"); if (yc) yearCal(yc, x); const c = await chState(x).catch(() => null); const e = document.getElementById("badges"); if (e) e.innerHTML = badgesLine(c); }).catch((e) => console.warn("stats", e?.message));
   applyJanekEdits().then((l) => { const el = document.getElementById("fromJ"); if (el && l.length) el.innerHTML = `<div class="card"><h2>Janek zmienił</h2>${l.map((t) => `<p class="small" style="margin:4px 0">${esc(t)}</p>`).join("")}</div>`; }).catch(() => {});
   const settings = F.doc(db, "users", user.uid, "settings", "main");
   let share = false, ws = [], goal = null;
