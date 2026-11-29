@@ -410,7 +410,10 @@ function chart(points) {
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys) - 0.5, y1 = Math.max(...ys) + 0.5;
   const X = (t) => ((t - x0) / Math.max(1, x1 - x0)) * 300, Y = (v) => 110 - ((v - y0) / (y1 - y0)) * 100;
   const d = points.map((p, i) => `${i ? "L" : "M"}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join(" ");
-  return `<svg class="chart" viewBox="0 0 300 120" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="var(--diet)" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+  const lo = Math.min(...ys), hi = Math.max(...ys);
+  return `<div class="chartbox"><svg class="chart" viewBox="0 0 300 120" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="var(--diet)" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>
+    <span class="ylab top">${fmt1(hi)}</span><span class="ylab bot">${fmt1(lo)}</span></div>
+    <div class="xlab"><span>${new Date(x0).getDate()}.${String(new Date(x0).getMonth() + 1).padStart(2, "0")}</span><span>${new Date(x1).getDate()}.${String(new Date(x1).getMonth() + 1).padStart(2, "0")}</span></div>`;
 }
 const avg7 = (ws) => { if (!ws.length) return null; const last = ws[ws.length - 1].t; const w = ws.filter((x) => x.t > last - 7 * 864e5); return w.reduce((a, x) => a + x.v, 0) / w.length; };
 
@@ -423,7 +426,7 @@ function viewPostepy() {
   if (seg === "jas") {
     shell("Progres", "", `${segs}<div id="janek"><div class="card small">Ładowanie…</div></div><div id="plan"></div><div id="edits"></div>`);
   } else {
-    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="silaSet"></div><div id="shareSet"></div>`);
+    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="silaHist"></div><div id="sweetHist"></div><div id="silaSet"></div><div id="shareSet"></div>`);
   }
   app$.querySelectorAll("[data-seg]").forEach((b) => (b.onclick = () => { seg = b.dataset.seg; localStorage.setItem("seg", seg); render(); }));
   if (seg === "jas") return viewJas();
@@ -470,7 +473,30 @@ function viewJas() {
   }, onErr));
 }
 
+// Mój progres: treningi z ostatnich 8 tygodni (słupki) i obecny poziom ćwiczeń, wieczory bez słodyczy.
+function histCards() {
+  F.getDoc(F.doc(db, "users", user.uid, "strength", "state")).then((st) => {
+    const el = document.getElementById("silaHist"); if (!el) return;
+    const d = st.data(); if (!d?.dates?.length) return (el.innerHTML = "");
+    const ex = silaState(d.ex), m0 = monday(new Date());
+    const weeks = [...Array(8)].map((_, i) => { const w = addDays(m0, -7 * (7 - i)); const n = d.dates.filter((x) => x >= iso(w) && x < iso(addDays(w, 7))).length; return { w, n }; });
+    el.innerHTML = `<div class="card"><h2>Mój trening</h2><div class="bars">${weeks.map((x) => `<div class="b"><i style="height:${(Math.min(x.n, SILA_WEEK) / SILA_WEEK) * 78}%" class="${x.n ? "" : "z"}"></i><span>${x.w.getDate()}.${x.w.getMonth() + 1}</span></div>`).join("")}</div>
+      <p class="small" style="margin:6px 0 10px">Treningi w tygodniu (cel ${SILA_WEEK}). Seria: ${silaStreak(d.dates)} tyg. Razem: ${d.dates.length}.</p>
+      ${SILA.map((e) => `<div class="row"><div class="grow">${esc(e.n)}</div><div class="kcal">${ex[e.k].reps} powt.${ex[e.k].kg ? ` · ${ex[e.k].kg} kg` : ex[e.k].lower ? ` · blat niżej ×${ex[e.k].lower}` : ""}</div></div>`).join("")}</div>`;
+  }).catch(() => {});
+  const t = new Date();
+  F.getDocs(F.query(F.collection(db, "users", user.uid, "sweets"), F.where(F.documentId(), ">=", iso(addDays(t, -27))))).then((q) => {
+    const el = document.getElementById("sweetHist"); if (!el || q.empty) return;
+    const m = Object.fromEntries(q.docs.map((x) => [x.id, x.data().held]));
+    const days = [...Array(28)].map((_, i) => iso(addDays(t, i - 27)));
+    const held = Object.values(m).filter(Boolean).length;
+    el.innerHTML = `<div class="card"><h2>Wieczory bez słodyczy</h2><div class="dots">${days.map((d) => `<i class="${m[d] === true ? "ok" : m[d] === false ? "no" : ""}" title="${d}"></i>`).join("")}</div>
+      <p class="small" style="margin:8px 0 0">${held} z ${Object.keys(m).length} zapisanych wieczorów w 4 tygodniach. Kropka zielona = wytrzymane.</p></div>`;
+  }).catch(() => {});
+}
+
 function viewJa() {
+  histCards();
   applyJanekEdits().then((l) => { const el = document.getElementById("fromJ"); if (el && l.length) el.innerHTML = `<div class="card"><h2>Janek zmienił</h2>${l.map((t) => `<p class="small" style="margin:4px 0">${esc(t)}</p>`).join("")}</div>`; }).catch(() => {});
   const settings = F.doc(db, "users", user.uid, "settings", "main");
   let share = false, ws = [];
@@ -479,9 +505,14 @@ function viewJa() {
     document.getElementById("mine").innerHTML = `<div class="card"><h2>Moja waga · tylko dla mnie</h2>
       ${a != null ? `<div class="big">${fmt1(a)} kg</div><p class="small">średnia 7 dni${first != null && ws.length > 1 ? ` · ${sign(a - first)} kg od pierwszego wpisu` : ""}</p>` : `<p class="small">Wpisz wagę rano, na czczo. W apce Janka pojawi się dopiero, gdy włączysz „Pokaż Jankowi”. Uwaga: Janek zna hasło do tej strony.</p>`}
       ${chart(ws)}
+      ${(() => { const a1 = avg7(ws), prev = ws.filter((x) => x.t <= ws[ws.length - 1].t - 7 * 864e5); const a0 = avg7(prev);
+        return a1 != null && a0 != null ? `<p class="small" style="margin:6px 0 0">Tydzień do tygodnia: <b class="${a1 - a0 < 0 ? "good" : ""}">${sign(a1 - a0)} kg</b>. Waga skacze z dnia na dzień, liczy się średnia.</p>` : ""; })()}
+      ${ws.length ? `<details style="margin-top:8px"><summary class="small">Ostatnie ważenia</summary>${ws.slice(-10).reverse().map((x) => { const d = new Date(x.t);
+        return `<div class="row"><div class="grow small">${DAYS[d.getDay()]} ${d.getDate()}.${String(d.getMonth() + 1).padStart(2, "0")}</div><div class="kcal">${fmt1(x.v)} kg</div><button class="del" data-wdel="${iso(d)}" aria-label="Usuń">×</button></div>`; }).join("")}</details>` : ""}
       <div class="addrow" style="margin-top:10px"><input id="kg" type="number" inputmode="decimal" step="0.1" placeholder="Waga dziś (kg)"><button class="btn" id="kgb">Zapisz</button></div>
       <div class="toggle" style="margin-top:14px"><div><div>Pokaż Jankowi</div><div class="small">Średnią, zmianę i wykres tygodni, bez pojedynczych ważeń.</div></div><button class="sw ${share ? "on" : ""}" id="share" aria-label="Pokaż Jankowi"></button></div>
     </div>`;
+    document.querySelectorAll("[data-wdel]").forEach((b) => (b.onclick = () => F.deleteDoc(F.doc(db, "users", user.uid, "weights", b.dataset.wdel))));
     document.getElementById("kgb").onclick = async () => {
       const v = parseFloat(String(document.getElementById("kg").value).replace(",", "."));
       if (!(v >= 30 && v <= 250)) return;

@@ -64,6 +64,12 @@ svg.chart{width:100%;height:120px;display:block}
 .bar{height:6px;border-radius:3px;background:var(--s2);overflow:hidden;margin:2px 0 6px}.bar i{display:block;height:100%;background:var(--train);border-radius:3px}
 .timer{font-size:18px;font-weight:700;color:var(--train);font-variant-numeric:tabular-nums}
 .two{display:flex;gap:8px;margin-top:10px}.two .btn{flex:1}
+.chartbox{position:relative}.ylab{position:absolute;right:0;font-size:11px;color:var(--muted);background:var(--s1);padding:0 4px;font-variant-numeric:tabular-nums}.ylab.top{top:0}.ylab.bot{bottom:0}
+.xlab{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+details summary{cursor:pointer;padding:6px 0}
+.bars{display:flex;gap:6px;align-items:flex-end;height:90px}.bars .b{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end}
+.bars i{display:block;width:100%;background:var(--train);border-radius:6px 6px 2px 2px;min-height:4px}.bars i.z{background:var(--s3)}.bars span{font-size:10px;color:var(--muted)}
+.dots{display:grid;grid-template-columns:repeat(14,1fr);gap:6px}.dots i{aspect-ratio:1;border-radius:50%;background:var(--s2)}.dots i.ok{background:var(--good)}.dots i.no{background:var(--s3);outline:2px solid var(--warn);outline-offset:-2px}
 </style>
 </head>
 <body>
