@@ -147,6 +147,13 @@ const SKIP_REASONS = { zmeczona: "Zmęczona", boli: "Coś boli", czas: "Brak cza
 const SKIP_TXT = { zmeczona: "Zmęczenie po zmianach to sygnał, nie wymówka. Odpoczynek też buduje.", boli: "Jeśli ból trzyma dłużej niż 24 h albo rośnie przy ruchu, odpuść też następny trening.", czas: "Następnym razem zrób chociaż minimum, 8 minut.", ochota: "Jutro nowy dzień. Bez liczenia winy." };
 let ndOpen = null;
 let restEnd = 0, restTimer = null;
+// Odprawa (jak w apce Janka): koniec, jeśli zaczniesz teraz, i rozgrzewka jednym wierszem.
+function silaBrief(total, mini) {
+  const sec = total * 40 + (total - 1) * REST + (mini ? 60 : 120);
+  const end = new Date(Date.now() + sec * 1000);
+  const hm = `${end.getHours()}:${String(end.getMinutes()).padStart(2, "0")}`;
+  return `<p class="small" style="margin:6px 0 8px"><b>Koniec ok. ${hm}</b> (±5 min), jeśli zaczniesz teraz. Rozgrzewka: ${mini ? "1 min marszu w miejscu" : "2 min marszu w miejscu, krążenia ramion i bioder, 5 przysiadów bez ciężaru"}.</p>`;
+}
 function silaCard(el, today) {
   const set = F.doc(db, "users", user.uid, "settings", "main");
   const stRef = F.doc(db, "users", user.uid, "strength", "state");
@@ -209,6 +216,7 @@ function silaCard(el, today) {
         <div class="two"><button class="btn" id="ndMini">Minimum: 8 min</button><button class="btn ghost" id="ndSkip">Odpuszczam</button></div>`}</div>`;
       el.innerHTML = `<div class="card train"><h2>${mini ? "Siła · minimum · 8 min" : `Siła · 20 min · ${thisWeek + 1}. w tym tyg.`}</h2>
         <div class="bar"><i style="width:${Math.round((doneN / total) * 100)}%"></i></div>
+        ${doneN ? "" : silaBrief(total, mini)}
         ${rows}<div id="rest" class="small" style="margin:8px 0">Przerwa 60–90 s. Ostatnie 2 powtórzenia mają być ciężkie, ale czyste.</div>
         <button class="btn" id="silaDone">${doneN === total ? "Zakończ trening" : doneN ? `Zakończ (${doneN} z ${total} serii)` : "Zrobione wszystko"}</button>
         ${mini && !doneN ? `<button class="link" id="miniOff">Jednak pełny trening</button>` : ""}${notToday}</div>`;
@@ -401,8 +409,9 @@ function viewTydzien() {
 }
 
 // ---------- Co nowego (jak w apce Janka): raz po każdej większej zmianie strony ----------
-const NEWS_V = 27;
+const NEWS_V = 28;
 const NEWS = [
+  "Przed treningiem siły widać, o której skończysz, i krótką rozgrzewkę.",
   "Po treningu siły podsumowanie: który to trening, ile w tym tygodniu i co następnym razem idzie w górę.",
   "W Progresie „Twój rok”: kalendarz z treningami siły i wieczorami bez słodyczy. Stuknij dzień, żeby zobaczyć szczegóły.",
   "W Zakupach zakładka Przepisy: wszystkie posiłki z planu na tydzień ze składem i przepisem.",
