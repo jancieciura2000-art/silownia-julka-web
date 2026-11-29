@@ -333,6 +333,8 @@ function viewTydzien() {
     const tr = new Set(st?.data()?.dates || []);
     const today = iso(new Date());
     const shName = (key) => shifts.find((x) => x.key === key)?.name || SHIFT_TXT[shiftKind(key)];
+    // QA AADG1: krótka nazwa z rodzaju zmiany, nie z pierwszego słowa („Zmiana dzienna” i „Zmiana nocna” byłyby tym samym).
+    const shShort = (key) => ({ dzien: "Dzień", noc: "Noc", wolne: "Wolne" }[shiftKind(key)]);
     // Zmiany czekające na apkę Janka (wchodzą przy jego synchronizacji, zwykle w kilka minut).
     unsubs.push(F.onSnapshot(F.query(HC("edits"), F.where("status", "==", "new"), F.where("by", "==", myName)), (q) => {
       pend = {}; cycPend = null;
@@ -354,10 +356,10 @@ function viewTydzien() {
     }).join("");
     const past = ids.filter((x) => x <= today).length;
     const cycle = cycPend ? cycPend.keys || [] : jp.cycle || [];
-    const cycTxt = cycle.length ? cycle.map((key) => esc(shName(key).split(" ")[0])).join(" · ") : "";
+    const cycTxt = cycle.length ? cycle.map((key) => esc(shShort(key))).join(" · ") : "";
     const builder = cyc ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><p class="small" style="margin:0 0 6px">Ułóż kolejne dni od wybranego dnia. Apka powtarza je w kółko i sama ustawia pory posiłków.</p>
-        <div class="small" style="margin-bottom:6px"><b>${cyc.keys.length ? cyc.keys.map((key, i) => `${i + 1}. ${esc(shName(key).split(" ")[0])}`).join("  ") : "(pusto)"}</b></div>
-        <div class="chips">${shifts.map((x) => `<button class="chip" data-cadd="${esc(x.key)}">+ ${esc(x.name.split(" ")[0])}</button>`).join("")}</div>
+        <div class="small" style="margin-bottom:6px"><b>${cyc.keys.length ? cyc.keys.map((key, i) => `${i + 1}. ${esc(shShort(key))}`).join("  ") : "(pusto)"}</b></div>
+        <div class="chips">${shifts.map((x) => `<button class="chip" data-cadd="${esc(x.key)}">+ ${esc(shShort(x.key))}</button>`).join("")}</div>
         <div style="display:flex;flex-wrap:wrap;gap:4px 16px">${typical() ? `<button class="link" id="cTyp">Typowy: 2 dni, 2 noce, 4 wolne</button>` : ""}${cyc.keys.length ? `<button class="link" id="cBack">Cofnij ostatni</button>` : ""}</div>
         <p class="small" style="margin:8px 0 4px">Pierwszy dzień grafiku:</p><div class="chips">${ids.map((id) => { const dd = new Date(id + "T12:00:00"); return `<button class="chip ${cyc.start === id ? "on" : ""}" data-cst="${id}">${DAYS[dd.getDay()]} ${dd.getDate()}</button>`; }).join("")}</div>
         <div class="two"><button class="btn" id="cSave" ${cyc.keys.length ? "" : "disabled"}>Zapisz grafik</button><button class="btn ghost" id="cCancel">Anuluj</button></div></div>` : "";
@@ -760,6 +762,8 @@ function viewPostepy() {
   viewJa();
 }
 
+// QA AADG3: opis odrzuconej prośby, gdy apka Janka nie dopisała tekstu.
+const EDIT_TXT = { walk: "Spacer we dwoje", shift: "Zmiana w grafiku", cycle: "Mój grafik", meal: "Zamiana posiłku", plan: "Zmiana w planie Janka" };
 // Spacery we dwoje (R24 w apce Janka): Julka też może odhaczyć, seria jest wspólna.
 let walkAsked = null;
 function walkCard(p) {
@@ -799,7 +803,7 @@ function viewJas() {
   unsubs.push(F.onSnapshot(F.query(HC("edits"), F.where("by", "==", myName)), (s) => {
     const el = document.getElementById("edits"); if (!el) return;
     const l = s.docs.map((d) => d.data()).filter((e) => e.status !== "new").sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 5);
-    el.innerHTML = l.length ? `<div class="card"><h2>Moje zmiany u Janka</h2>${l.map((e) => `<div class="row"><div class="grow small">${esc(e.text || e.name || "Zmiana")}</div><div class="kcal">${e.status === "applied" ? "✓" : e.status === "undone" ? "↩ Janek cofnął" : "✕"}</div></div>`).join("")}</div>` : "";
+    el.innerHTML = l.length ? `<div class="card"><h2>Moje zmiany u Janka</h2>${l.map((e) => `<div class="row"><div class="grow small">${esc(e.text || e.name || EDIT_TXT[e.kind] || "Zmiana")}</div><div class="kcal">${e.status === "applied" ? "✓" : e.status === "undone" ? "↩ Janek cofnął" : "✕"}</div></div>`).join("")}</div>` : "";
   }, () => {}));
   unsubs.push(F.onSnapshot(H("progress", "janek"), (s) => {
     const p = s.data();
@@ -851,13 +855,16 @@ function viewJa() {
       ${ws.length ? `<details style="margin-top:8px"><summary class="small">Ostatnie ważenia</summary>${ws.slice(-10).reverse().map((x) => { const d = new Date(x.t);
         return `<div class="row"><div class="grow small">${DAYS[d.getDay()]} ${d.getDate()}.${String(d.getMonth() + 1).padStart(2, "0")}</div><div class="kcal">${fmt1(x.v)} kg</div><button class="del" data-wdel="${iso(d)}" aria-label="Usuń">×</button></div>`; }).join("")}</details>` : ""}
       <div class="addrow" style="margin-top:10px"><input id="kg" type="text" inputmode="decimal" step="0.1" placeholder="Waga dziś (kg)"><button class="btn" id="kgb">Zapisz</button></div>
-      <div class="addrow" style="margin-top:8px"><input id="goalIn" type="text" inputmode="decimal" placeholder="Cel (kg), opcjonalnie" value="${goal ? fmt1(goal) : ""}"><button class="btn ghost" id="goalB">Cel</button></div>
+      <div class="addrow" style="margin-top:8px"><input id="goalIn" type="text" inputmode="decimal" placeholder="Cel (kg), opcjonalnie" value="${goal ? fmt1(goal) : ""}"><button class="btn ghost" id="goalB">Cel</button></div><div class="err" id="goalErr"></div>
       <div class="toggle" style="margin-top:14px"><div><div>Pokaż Jankowi</div><div class="small">Średnią, zmianę i wykres tygodni, bez pojedynczych ważeń.</div></div><button class="sw ${share ? "on" : ""}" id="share" aria-label="Pokaż Jankowi"></button></div>
     </div>`;
     document.getElementById("goalB").onclick = async () => {
       const raw = String(document.getElementById("goalIn").value).trim(), v = parseFloat(raw.replace(",", "."));
-      if (!raw) await F.setDoc(settings, { goalKg: F.deleteField() }, { merge: true });
-      else if (v >= 35 && v <= 200) await F.setDoc(settings, { goalKg: v }, { merge: true });
+      const err = (t) => { const e = document.getElementById("goalErr"); if (e) e.textContent = t; };
+      if (!raw) return F.setDoc(settings, { goalKg: F.deleteField() }, { merge: true });
+      if (!(v >= 35 && v <= 200)) return err("Wpisz cel w kg, np. 68 albo 68,5.");
+      if (ws.length && v >= ws[0].v) return err(`Cel powinien być niżej niż pierwsze ważenie (${fmt1(ws[0].v)} kg).`);
+      err(""); await F.setDoc(settings, { goalKg: v }, { merge: true });
     };
     document.querySelectorAll("[data-wdel]").forEach((b) => (b.onclick = () => F.deleteDoc(F.doc(db, "users", user.uid, "weights", b.dataset.wdel))));
     document.getElementById("kgb").onclick = async () => {
