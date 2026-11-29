@@ -387,6 +387,32 @@ function viewTydzien() {
   }).catch(onErr);
 }
 
+// ---------- Co nowego (jak w apce Janka): raz po każdej większej zmianie strony ----------
+const NEWS_V = 19;
+const NEWS = [
+  "Tydzień: sama ustawiasz swoje zmiany (stuknij zmianę przy dniu) albo cały grafik w kółko. Plan posiłków i pory przestawiają się same.",
+  "Posiłek po stuknięciu pokazuje skład w gramach, przepis i jak go zabrać do pracy.",
+  "Przy sile „Nie dziś?”: wersja minimum na 8 minut albo spokojne odpuszczenie.",
+  "W Progresie: kamienie milowe, miesiąc w liczbach, Twoje „po co” i cel wagi.",
+  "W niedzielę po południu podsumowanie tygodnia i jedna rzecz na następny.",
+];
+function newsCard(el) {
+  let seen = 0; try { seen = +localStorage.getItem("newsSeen") || 0; } catch {}
+  if (seen >= NEWS_V) return (el.innerHTML = "");
+  el.innerHTML = `<div class="card"><h2>Nowe w apce</h2>${NEWS.map((n) => `<p class="small" style="margin:0 0 6px">• ${esc(n)}</p>`).join("")}<button class="btn ghost" id="newsOk">Super</button></div>`;
+  document.getElementById("newsOk").onclick = () => { try { localStorage.setItem("newsSeen", String(NEWS_V)); } catch {} el.innerHTML = ""; };
+}
+
+// ---------- cel wagi (prywatnie): pasek od pierwszego ważenia do celu ----------
+function goalLine(ws, goal) {
+  if (!goal || ws.length < 2) return "";
+  const a = avg7(ws), start = ws[0].v;
+  if (a == null || start <= goal) return "";
+  const f = Math.max(0, Math.min(1, (start - a) / (start - goal)));
+  return `<div class="bar" style="margin-top:10px"><i style="width:${Math.round(f * 100)}%;background:var(--diet)"></i></div>
+    <p class="small" style="margin:4px 0 0">Do celu ${fmt1(goal)} kg: ${a <= goal ? "jest! ✓" : `zostało ${fmt1(a - goal)} kg (${Math.round(f * 100)}% drogi)`}. Zdrowe tempo to 0,3–0,7 kg na tydzień.</p>`;
+}
+
 // ---------- „po co”: jej własne zdanie, widać je co dzień nad posiłkami (tylko u niej) ----------
 function whyLine(el) {
   F.getDoc(F.doc(db, "users", user.uid, "settings", "main")).then((s) => {
@@ -579,11 +605,12 @@ function viewDzis() {
   const today = new Date();
   const d = addDays(today, dayIdx), id = iso(d);
   const chips = [...Array(7)].map((_, i) => `<button class="chip ${i === dayIdx ? "on" : ""}" data-i="${i}">${dayLabel(addDays(today, i), i)}</button>`).join("");
-  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="why"></div><div id="mile"></div><div id="letter"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
+  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="news"></div><div id="why"></div><div id="mile"></div><div id="letter"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
   if (dayIdx === 0) silaCard(document.getElementById("sila"), today);
   if (dayIdx === 0) meetCard(document.getElementById("meet"));
   if (dayIdx === 0) weighCard(document.getElementById("weigh"), today);
   if (dayIdx === 0) whyLine(document.getElementById("why"));
+  if (dayIdx === 0) newsCard(document.getElementById("news"));
   if (dayIdx === 0) weekLetter(document.getElementById("letter")).catch((e) => console.warn("letter", e?.message));
   if (dayIdx === 0) { freshMile(document.getElementById("mile")); if (!sessionStorage.getItem("milesChk")) { try { sessionStorage.setItem("milesChk", "1"); } catch {} stats().then(milesUpdate).then(() => freshMile(document.getElementById("mile") || document.createElement("i"))).catch(() => {}); } }
   let radarOn = false;
@@ -806,19 +833,25 @@ function viewJa() {
   stats().then(async (x) => { const got = await milesUpdate(x); const a = document.getElementById("miles"), b = document.getElementById("month"); if (a) milesCard(a, x, got); if (b) monthCard(b, x); }).catch((e) => console.warn("stats", e?.message));
   applyJanekEdits().then((l) => { const el = document.getElementById("fromJ"); if (el && l.length) el.innerHTML = `<div class="card"><h2>Janek zmienił</h2>${l.map((t) => `<p class="small" style="margin:4px 0">${esc(t)}</p>`).join("")}</div>`; }).catch(() => {});
   const settings = F.doc(db, "users", user.uid, "settings", "main");
-  let share = false, ws = [];
+  let share = false, ws = [], goal = null;
   const draw = () => {
     const a = avg7(ws), first = ws[0]?.v;
     document.getElementById("mine").innerHTML = `<div class="card"><h2>Moja waga · tylko dla mnie</h2>
       ${a != null ? `<div class="big">${fmt1(a)} kg</div><p class="small">średnia 7 dni${first != null && ws.length > 1 ? ` · ${sign(a - first)} kg od pierwszego wpisu` : ""}</p>` : `<p class="small">Wpisz wagę rano, na czczo. W apce Janka pojawi się dopiero, gdy włączysz „Pokaż Jankowi”. Uwaga: Janek zna hasło do tej strony.</p>`}
-      ${chart(ws)}
+      ${chart(ws)}${goalLine(ws, goal)}
       ${(() => { const a1 = avg7(ws), prev = ws.filter((x) => x.t <= ws[ws.length - 1].t - 7 * 864e5); const a0 = avg7(prev);
         return a1 != null && a0 != null ? `<p class="small" style="margin:6px 0 0">Tydzień do tygodnia: <b class="${a1 - a0 < 0 ? "good" : ""}">${sign(a1 - a0)} kg</b>. Waga skacze z dnia na dzień, liczy się średnia.</p>` : ""; })()}
       ${ws.length ? `<details style="margin-top:8px"><summary class="small">Ostatnie ważenia</summary>${ws.slice(-10).reverse().map((x) => { const d = new Date(x.t);
         return `<div class="row"><div class="grow small">${DAYS[d.getDay()]} ${d.getDate()}.${String(d.getMonth() + 1).padStart(2, "0")}</div><div class="kcal">${fmt1(x.v)} kg</div><button class="del" data-wdel="${iso(d)}" aria-label="Usuń">×</button></div>`; }).join("")}</details>` : ""}
       <div class="addrow" style="margin-top:10px"><input id="kg" type="text" inputmode="decimal" step="0.1" placeholder="Waga dziś (kg)"><button class="btn" id="kgb">Zapisz</button></div>
+      <div class="addrow" style="margin-top:8px"><input id="goalIn" type="text" inputmode="decimal" placeholder="Cel (kg), opcjonalnie" value="${goal ? fmt1(goal) : ""}"><button class="btn ghost" id="goalB">Cel</button></div>
       <div class="toggle" style="margin-top:14px"><div><div>Pokaż Jankowi</div><div class="small">Średnią, zmianę i wykres tygodni, bez pojedynczych ważeń.</div></div><button class="sw ${share ? "on" : ""}" id="share" aria-label="Pokaż Jankowi"></button></div>
     </div>`;
+    document.getElementById("goalB").onclick = async () => {
+      const raw = String(document.getElementById("goalIn").value).trim(), v = parseFloat(raw.replace(",", "."));
+      if (!raw) await F.setDoc(settings, { goalKg: F.deleteField() }, { merge: true });
+      else if (v >= 35 && v <= 200) await F.setDoc(settings, { goalKg: v }, { merge: true });
+    };
     document.querySelectorAll("[data-wdel]").forEach((b) => (b.onclick = () => F.deleteDoc(F.doc(db, "users", user.uid, "weights", b.dataset.wdel))));
     document.getElementById("kgb").onclick = async () => {
       const v = parseFloat(String(document.getElementById("kg").value).replace(",", "."));
@@ -840,7 +873,7 @@ function viewJa() {
     const series = Object.keys(wk).sort().slice(-12).map((k) => ({ w: k, kg: Math.round((wk[k].reduce((s, v) => s + v, 0) / wk[k].length) * 10) / 10 }));
     F.setDoc(H("progress", "julka"), { avg7: Math.round(a * 10) / 10, change: Math.round((a - ws[0].v) * 10) / 10, series, updated: Date.now() }, { merge: true });
   };
-  unsubs.push(F.onSnapshot(settings, (s) => { share = !!s.data()?.shareWeight; draw(); drawSila(s.data() || {}); drawShare(s.data() || {}); }, onErr));
+  unsubs.push(F.onSnapshot(settings, (s) => { share = !!s.data()?.shareWeight; goal = s.data()?.goalKg || null; draw(); drawSila(s.data() || {}); drawShare(s.data() || {}); }, onErr));
   // Wspólny progres: czy Janek może zmieniać jej trening (siła). Domyślnie nie; Julka włącza sama.
   const drawShare = (cfg) => {
     const el = document.getElementById("shareSet"); if (!el) return;
