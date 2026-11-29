@@ -388,8 +388,9 @@ function viewTydzien() {
 }
 
 // ---------- Co nowego (jak w apce Janka): raz po każdej większej zmianie strony ----------
-const NEWS_V = 19;
+const NEWS_V = 21;
 const NEWS = [
+  "Przed zmianą karta „Do torby” z posiłkami na pracę, a przy każdym posiłku jego godzina.",
   "Tydzień: sama ustawiasz swoje zmiany (stuknij zmianę przy dniu) albo cały grafik w kółko. Plan posiłków i pory przestawiają się same.",
   "Posiłek po stuknięciu pokazuje skład w gramach, przepis i jak go zabrać do pracy.",
   "Przy sile „Nie dziś?”: wersja minimum na 8 minut albo spokojne odpuszczenie.",
@@ -605,7 +606,7 @@ function viewDzis() {
   const today = new Date();
   const d = addDays(today, dayIdx), id = iso(d);
   const chips = [...Array(7)].map((_, i) => `<button class="chip ${i === dayIdx ? "on" : ""}" data-i="${i}">${dayLabel(addDays(today, i), i)}</button>`).join("");
-  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="news"></div><div id="why"></div><div id="mile"></div><div id="letter"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
+  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="news"></div><div id="why"></div><div id="mile"></div><div id="letter"></div><div id="sum"></div><div id="bag"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
   if (dayIdx === 0) silaCard(document.getElementById("sila"), today);
   if (dayIdx === 0) meetCard(document.getElementById("meet"));
   if (dayIdx === 0) weighCard(document.getElementById("weigh"), today);
@@ -638,13 +639,19 @@ function viewDzis() {
     const mac = ju.reduce((a, m) => ({ p: a.p + (m.p || 0), f: a.f + (m.f || 0), c: a.c + (m.c || 0) }), { p: 0, f: 0, c: 0 });
     const hasMac = ju.some((m) => m.p != null);
     const tip = kind === "noc" ? "Nocka: główny posiłek przed wyjściem, przekąska ok. 1:00, szejk rano przed snem." : kind === "dzien" ? "Zmiana od 6: drugie śniadanie zabierz ze sobą, obiad po powrocie." : "Dzień wolny: jedz o swoich porach, bez pośpiechu.";
+    const bag = ju.filter((m) => /w pracy/i.test(m.where || ""));
+    const hNow = new Date().getHours();
+    const bagTime = dayIdx === 0 && bag.length && ((kind === "dzien" && hNow < 9) || (kind === "noc" && hNow >= 10 && hNow < 21));
+    document.getElementById("bag").innerHTML = !bagTime ? "" : `<div class="card"><h2>Do torby · ${kind === "noc" ? "nocka" : "zmiana"}</h2>
+      ${bag.map((m) => `<div class="row"><div class="grow">${m.time ? `<span class="small">${esc(m.time)}</span> ` : ""}${esc(m.name)}${m.carry ? `<div class="small">${esc(m.carry)}</div>` : ""}</div></div>`).join("")}
+      <p class="small" style="margin:8px 0 0">Jedz o stałych porach, wtedy słodycze z automatu mniej kuszą.</p></div>`;
     document.getElementById("sum").innerHTML = ju.length ? `<div class="card hero"><div class="ringbox">${ring(ate, sum)}<div class="ringtxt"><b>${Math.round(ate)}</b><span>z ≈ ${Math.round(sum)}</span></div></div>
       <div class="grow"><h2>${SHIFT_TXT[kind]}</h2><div class="small">${tip}</div>${hasMac ? `<div class="macros"><span>B ${Math.round(mac.p)} g</span><span>T ${Math.round(mac.f)} g</span><span>W ${Math.round(mac.c)} g</span></div>` : ""}</div></div>` : "";
     const swapBtn = (who, m) => m.mealId ? `<button class="del" data-swap="${who + esc(m.slot)}" aria-label="Zamień">⇄</button>` : "";
     const mine = ju.length ? ju.map((m) => `
       <div class="row ${eaten[m.slot] ? "done" : ""}">
         <button class="check ${eaten[m.slot] ? "on" : ""}" data-slot="${esc(m.slot)}" aria-label="Zjedzone">${eaten[m.slot] ? "✓" : ""}</button>
-        <div class="grow" ${m.items?.length || m.recipe ? `data-info="julka${esc(m.slot)}" style="cursor:pointer"` : ""}><div class="small">${esc(m.label)}${m.items?.length ? " · skład ▾" : ""}</div>${esc(m.name)}${macro(m) ? `<div class="small">${macro(m)}</div>` : ""}${pendTxt("julka", m.slot)}</div><div class="kcal">≈ ${Math.round(m.kcal || 0)} kcal</div>${swapBtn("julka", m)}
+        <div class="grow" ${m.items?.length || m.recipe ? `data-info="julka${esc(m.slot)}" style="cursor:pointer"` : ""}><div class="small">${m.time ? `${esc(m.time)} · ` : ""}${esc(m.label)}${m.where ? ` · ${esc(m.where)}` : ""}${m.items?.length ? " · skład ▾" : ""}</div>${esc(m.name)}${macro(m) ? `<div class="small">${macro(m)}</div>` : ""}${pendTxt("julka", m.slot)}</div><div class="kcal">≈ ${Math.round(m.kcal || 0)} kcal</div>${swapBtn("julka", m)}
       </div>${infoBox("julka", m)}${altsBox("julka", m)}`).join("") : `<p class="small">Brak planu na ten dzień. Janek ustawia go w swojej apce.</p>`;
     const his = ja.length ? ja.map((m) => `
       <div class="row ${m.eaten ? "done" : ""}"><div class="grow" ${m.items?.length || m.recipe ? `data-info="janek${esc(m.slot)}" style="cursor:pointer"` : ""}><div class="small">${esc(m.label)}${m.items?.length ? " · skład ▾" : ""}</div>${esc(m.name)}${pendTxt("janek", m.slot)}</div><div class="kcal">${m.eaten ? "✓ " : ""}${Math.round(m.kcal || 0)} kcal</div>${allowJ && !m.eaten ? swapBtn("janek", m) : ""}</div>${infoBox("janek", m)}${altsBox("janek", m)}`).join("") : `<p class="small">Brak planu.</p>`;
