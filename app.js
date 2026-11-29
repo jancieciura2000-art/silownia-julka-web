@@ -535,7 +535,12 @@ function viewDzis() {
   let radarOn = false;
   app$.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { dayIdx = +b.dataset.i; render(); }));
   // Wspólny progres: zamiana posiłku (swojego albo Janka, gdy pozwoli) idzie prośbą do apki Janka, która ją wprowadza.
-  let x = {}, allowJ = false, pend = [], open = null;
+  let x = {}, allowJ = false, pend = [], open = null, info = null;
+  // Co jest w posiłku: produkty w gramach (już po jej porcji), przepis i jak zabrać do pracy.
+  const infoBox = (who, m) => info !== who + m.slot || !(m.items?.length || m.recipe) ? "" : `<div class="info">
+    ${(m.items || []).map((i) => `<div class="irow"><span>${esc(i.n)}</span><span>${i.m ? esc(i.m) + " · " : ""}${i.g} g</span></div>`).join("")}
+    ${m.carry ? `<p class="small" style="margin:8px 0 0">Do pracy: ${esc(m.carry)}</p>` : ""}
+    ${m.recipe ? `<p class="small" style="margin:8px 0 0;white-space:pre-line">${esc(m.recipe)}</p>` : ""}</div>`;
   unsubs.push(F.onSnapshot(H("plans", "janek"), (s) => { allowJ = !!s.data()?.allowEdit; drawDay(); }, () => {}));
   unsubs.push(F.onSnapshot(F.query(HC("edits"), F.where("kind", "==", "meal"), F.where("date", "==", id)), (s) => {
     pend = s.docs.map((d) => d.data()).filter((e) => e.status === "new" || (e.status === "rejected" && Date.now() - (e.doneAt || 0) < 864e5));
@@ -558,10 +563,10 @@ function viewDzis() {
     const mine = ju.length ? ju.map((m) => `
       <div class="row ${eaten[m.slot] ? "done" : ""}">
         <button class="check ${eaten[m.slot] ? "on" : ""}" data-slot="${esc(m.slot)}" aria-label="Zjedzone">${eaten[m.slot] ? "✓" : ""}</button>
-        <div class="grow"><div class="small">${esc(m.label)}</div>${esc(m.name)}${macro(m) ? `<div class="small">${macro(m)}</div>` : ""}${pendTxt("julka", m.slot)}</div><div class="kcal">≈ ${Math.round(m.kcal || 0)} kcal</div>${swapBtn("julka", m)}
-      </div>${altsBox("julka", m)}`).join("") : `<p class="small">Brak planu na ten dzień. Janek ustawia go w swojej apce.</p>`;
+        <div class="grow" ${m.items?.length || m.recipe ? `data-info="julka${esc(m.slot)}" style="cursor:pointer"` : ""}><div class="small">${esc(m.label)}${m.items?.length ? " · skład ▾" : ""}</div>${esc(m.name)}${macro(m) ? `<div class="small">${macro(m)}</div>` : ""}${pendTxt("julka", m.slot)}</div><div class="kcal">≈ ${Math.round(m.kcal || 0)} kcal</div>${swapBtn("julka", m)}
+      </div>${infoBox("julka", m)}${altsBox("julka", m)}`).join("") : `<p class="small">Brak planu na ten dzień. Janek ustawia go w swojej apce.</p>`;
     const his = ja.length ? ja.map((m) => `
-      <div class="row ${m.eaten ? "done" : ""}"><div class="grow"><div class="small">${esc(m.label)}</div>${esc(m.name)}${pendTxt("janek", m.slot)}</div><div class="kcal">${m.eaten ? "✓ " : ""}${Math.round(m.kcal || 0)} kcal</div>${allowJ && !m.eaten ? swapBtn("janek", m) : ""}</div>${altsBox("janek", m)}`).join("") : `<p class="small">Brak planu.</p>`;
+      <div class="row ${m.eaten ? "done" : ""}"><div class="grow" ${m.items?.length || m.recipe ? `data-info="janek${esc(m.slot)}" style="cursor:pointer"` : ""}><div class="small">${esc(m.label)}${m.items?.length ? " · skład ▾" : ""}</div>${esc(m.name)}${pendTxt("janek", m.slot)}</div><div class="kcal">${m.eaten ? "✓ " : ""}${Math.round(m.kcal || 0)} kcal</div>${allowJ && !m.eaten ? swapBtn("janek", m) : ""}</div>${infoBox("janek", m)}${altsBox("janek", m)}`).join("") : `<p class="small">Brak planu.</p>`;
     document.getElementById("days").innerHTML = `
       <div class="card"><h2>Moje posiłki</h2>${mine}${ju.length ? `<p class="small" style="margin:10px 0 0">Zjedzone ≈ ${Math.round(ate)} z ≈ ${Math.round(sum)} kcal (orientacyjnie). ⇄ zamienia na podobne kcal.</p>` : ""}</div>`;
     document.getElementById("jdays").innerHTML = `<div class="card"><h2>Janek je dziś</h2>${his}</div>`;
@@ -569,6 +574,7 @@ function viewDzis() {
       const on = !eaten[b.dataset.slot];
       F.setDoc(H("days", id), { julkaEaten: { [b.dataset.slot]: on }, julkaEatenAt: Date.now() }, { merge: true });
     }));
+    document.querySelectorAll("#days [data-info], #jdays [data-info]").forEach((b) => (b.onclick = () => { info = info === b.dataset.info ? null : b.dataset.info; drawDay(); }));
     document.querySelectorAll("#days [data-swap], #jdays [data-swap]").forEach((b) => (b.onclick = () => { open = open === b.dataset.swap ? null : b.dataset.swap; drawDay(); }));
     document.querySelectorAll("#days [data-alt], #jdays [data-alt]").forEach((b) => (b.onclick = async () => {
       const name = b.textContent.split(" · ")[0];
