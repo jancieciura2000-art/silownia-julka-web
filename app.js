@@ -379,7 +379,7 @@ function viewJas() {
   unsubs.push(F.onSnapshot(F.query(HC("edits"), F.where("by", "==", myName)), (s) => {
     const el = document.getElementById("edits"); if (!el) return;
     const l = s.docs.map((d) => d.data()).filter((e) => e.status !== "new").sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 5);
-    el.innerHTML = l.length ? `<div class="card"><h2>Moje zmiany u Janka</h2>${l.map((e) => `<div class="row"><div class="grow small">${esc(e.text || e.name || "Zmiana")}</div><div class="kcal">${e.status === "applied" ? "✓" : "✕"}</div></div>`).join("")}</div>` : "";
+    el.innerHTML = l.length ? `<div class="card"><h2>Moje zmiany u Janka</h2>${l.map((e) => `<div class="row"><div class="grow small">${esc(e.text || e.name || "Zmiana")}</div><div class="kcal">${e.status === "applied" ? "✓" : e.status === "undone" ? "↩ Janek cofnął" : "✕"}</div></div>`).join("")}</div>` : "";
   }, () => {}));
   unsubs.push(F.onSnapshot(H("progress", "janek"), (s) => {
     const p = s.data();
@@ -461,7 +461,7 @@ function onErr(e) {
   if (e?.code === "permission-denied") { app$.insertAdjacentHTML("beforeend", `<div class="card err">Brak dostępu do domu. Wyloguj się i dołącz jeszcze raz.</div>`); }
 }
 
-let myName = "Julka";
+let myName = "Julka", editsUnsub = null;
 function render() {
   clearSubs();
   localStorage.setItem("tab", tab);
@@ -477,11 +477,15 @@ async function main() {
   if (!home) return joinView();
   const s = await F.getDoc(F.doc(db, "users", user.uid, "settings", "main")).catch(() => null);
   myName = s?.data()?.name || "Julka";
+  // QA AACY1: zmiany Janka w sile wchodzą od razu (przy starcie i gdy przyjdą), nie dopiero w „Moim progresie”.
+  applyJanekEdits().catch(() => {});
+  if (editsUnsub) editsUnsub();
+  editsUnsub = F.onSnapshot(F.query(HC("edits"), F.where("status", "==", "new"), F.where("by", "==", "Janek")), (q) => { if (!q.empty) applyJanekEdits().catch(() => {}); }, () => {});
   render();
 }
 
 A.onAuthStateChanged(auth, (u) => {
-  clearSubs(); user = u; home = null;
+  clearSubs(); user = u; home = null; if (editsUnsub) { editsUnsub(); editsUnsub = null; }
   if (!u) return loginView();
   main().catch((e) => loginView("Nie wyszło: " + (e?.message || e)));
 });
