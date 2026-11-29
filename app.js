@@ -633,6 +633,8 @@ function viewDzis() {
   const altsBox = (who, m) => open !== who + m.slot ? "" : `<div class="alts">${(m.alts || []).length ? m.alts.map((a) => `<button class="chip" data-alt="${a.id}" data-who="${who}" data-slot="${esc(m.slot)}">${esc(a.name)} · ≈ ${Math.round(a.kcal)} kcal</button>`).join("") : `<p class="small">Brak zamienników o podobnych kcal.</p>`}</div>`;
   const pendTxt = (who, slot) => { const e = pend.find((p) => p.person === who && p.slot === slot); return !e ? "" : e.status === "new" ? `<div class="small">Zamiana czeka na apkę Janka: ${esc(e.name || "")}</div>` : `<div class="small err">Janek nie pozwala zmieniać jego posiłków.</div>`; };
   unsubs.push(F.onSnapshot(H("days", id), (s) => { x = s.exists() ? s.data() : {}; drawDay(); }, onErr));
+  let tmr = {};
+  if (dayIdx === 0) unsubs.push(F.onSnapshot(H("days", iso(addDays(today, 1))), (s) => { tmr = s.exists() ? s.data() : {}; drawDay(); }, () => {}));
   function drawDay() {
     const ju = x.julka?.meals || [], ja = x.janek?.meals || [], eaten = x.julkaEaten || {};
     const sum = ju.reduce((a, m) => a + (m.kcal || 0), 0), ate = ju.filter((m) => eaten[m.slot]).reduce((a, m) => a + (m.kcal || 0), 0);
@@ -643,9 +645,13 @@ function viewDzis() {
     const tip = kind === "noc" ? "Nocka: główny posiłek przed wyjściem, przekąska ok. 1:00, szejk rano przed snem." : kind === "dzien" ? "Zmiana od 6: drugie śniadanie zabierz ze sobą, obiad po powrocie." : "Dzień wolny: jedz o swoich porach, bez pośpiechu.";
     const bag = ju.filter((m) => /w pracy/i.test(m.where || ""));
     const hNow = new Date().getHours();
-    const bagTime = dayIdx === 0 && bag.length && ((kind === "dzien" && hNow < 9) || (kind === "noc" && hNow >= 10 && hNow < 21));
-    document.getElementById("bag").innerHTML = !bagTime ? "" : `<div class="card"><h2>Do torby · ${kind === "noc" ? "nocka" : "zmiana"}</h2>
-      ${bag.map((m) => `<div class="row"><div class="grow">${m.time ? `<span class="small">${esc(m.time)}</span> ` : ""}${esc(m.name)}${m.carry ? `<div class="small">${esc(m.carry)}</div>` : ""}</div></div>`).join("")}
+    // QA AADH1: na dniówkę torbę pakuje się wieczorem dzień wcześniej (od 18:00, z planu na jutro) albo rano do 6:00.
+    const tju = (tmr.julka?.meals || []).filter((m) => /w pracy/i.test(m.where || ""));
+    const tomorrowBag = dayIdx === 0 && hNow >= 18 && shiftKind(tmr.julkaShift) === "dzien" && tju.length;
+    const bagTime = dayIdx === 0 && bag.length && ((kind === "dzien" && hNow < 6) || (kind === "noc" && hNow >= 10 && hNow < 21));
+    const bagList = tomorrowBag ? tju : bag, bagKind = tomorrowBag ? "dzien" : kind;
+    document.getElementById("bag").innerHTML = !(bagTime || tomorrowBag) ? "" : `<div class="card"><h2>Do torby · ${tomorrowBag ? "jutro dniówka" : bagKind === "noc" ? "nocka" : "zmiana"}</h2>
+      ${bagList.map((m) => `<div class="row"><div class="grow">${m.time ? `<span class="small">${esc(m.time)}</span> ` : ""}${esc(m.name)}${m.carry ? `<div class="small">${esc(m.carry)}</div>` : ""}</div></div>`).join("")}
       <p class="small" style="margin:8px 0 0">Jedz o stałych porach, wtedy słodycze z automatu mniej kuszą.</p></div>`;
     document.getElementById("sum").innerHTML = ju.length ? `<div class="card hero"><div class="ringbox">${ring(ate, sum)}<div class="ringtxt"><b>${Math.round(ate)}</b><span>z ≈ ${Math.round(sum)}</span></div></div>
       <div class="grow"><h2>${SHIFT_TXT[kind]}</h2><div class="small">${tip}</div>${hasMac ? `<div class="macros"><span>B ${Math.round(mac.p)} g</span><span>T ${Math.round(mac.f)} g</span><span>W ${Math.round(mac.c)} g</span></div>` : ""}</div></div>` : "";
