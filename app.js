@@ -390,8 +390,9 @@ function viewTydzien() {
 }
 
 // ---------- Co nowego (jak w apce Janka): raz po każdej większej zmianie strony ----------
-const NEWS_V = 24;
+const NEWS_V = 25;
 const NEWS = [
+  "W Zakupach zakładka Przepisy: wszystkie posiłki z planu na tydzień ze składem i przepisem.",
   "Wyzwanie miesiąca: jedno, z tego, co ostatnio szło najsłabiej. Za zrobione odznaka w Progresie.",
   "Przed zmianą karta „Do torby” z posiłkami na pracę, a przy każdym posiłku jego godzina.",
   "Tydzień: sama ustawiasz swoje zmiany (stuknij zmianę przy dniu) albo cały grafik w kółko. Plan posiłków i pory przestawiają się same.",
@@ -734,10 +735,44 @@ function viewDzis() {
   }
 }
 
+// ---------- Kuchnia: przepisy z planu na najbliższy tydzień (jak Kuchnia w apce Janka) ----------
+let zSeg = "lista", kOpen = null;
+function viewKuchnia() {
+  shell("Kuchnia", "Przepisy z planu na najbliższe dni.", `${zSegs()}<div id="kitchen"><div class="card small">Ładowanie…</div></div>`);
+  bindSegs();
+  const t = new Date(), ids = [...Array(7)].map((_, i) => iso(addDays(t, i)));
+  Promise.all(ids.map((id) => F.getDoc(H("days", id)).then((d) => [id, d.data() || {}]).catch(() => [id, {}]))).then((docs) => {
+    const map = new Map();
+    for (const [id, d] of docs) for (const [who, list] of [["Ty", d.julka?.meals || []], ["Janek", d.janek?.meals || []]]) for (const m of list) {
+      if (!m.mealId) continue;
+      const k = String(m.mealId), e = map.get(k) || { m, when: [], who: new Set() };
+      const dd = new Date(id + "T12:00:00"); const lab = id === ids[0] ? "dziś" : id === ids[1] ? "jutro" : `${DAYS[dd.getDay()]} ${dd.getDate()}.${String(dd.getMonth() + 1).padStart(2, "0")}`;
+      if (!e.when.includes(lab)) e.when.push(lab); e.who.add(who);
+      if (who === "Ty" || !e.m.items) e.m = m.items ? m : e.m;
+      map.set(k, e);
+    }
+    const all = [...map.entries()].sort((a, b) => (a[1].when[0] === "dziś" ? -1 : 0) - (b[1].when[0] === "dziś" ? -1 : 0));
+    const el = document.getElementById("kitchen"); if (!el) return;
+    const draw = () => {
+      el.innerHTML = all.length ? `<div class="card">${all.map(([k, e]) => `<div class="row" data-k="${k}" style="cursor:pointer"><div class="grow">${esc(e.m.name)}<div class="small">${[...e.who].join(" i ")} · ${e.when.join(", ")}${e.m.items?.length || e.m.recipe ? " · przepis ▾" : ""}</div></div><div class="kcal">≈ ${Math.round(e.m.kcal || 0)} kcal</div></div>
+        ${kOpen === k ? `<div class="info">${(e.m.items || []).map((i) => `<div class="irow"><span>${esc(i.n)}</span><span>${i.m ? esc(i.m) + " · " : ""}${i.g} g</span></div>`).join("")}
+          ${e.m.carry ? `<p class="small" style="margin:8px 0 0">Do pracy: ${esc(e.m.carry)}</p>` : ""}${e.m.recipe ? `<p class="small" style="margin:8px 0 0;white-space:pre-line">${esc(e.m.recipe)}</p>` : ""}
+          ${!(e.m.items?.length || e.m.recipe) ? `<p class="small" style="margin:0">Skład pojawi się po aktualizacji apki Janka.</p>` : ""}</div>` : ""}`).join("")}</div>
+        <p class="small">Gramy są w Twojej porcji, gdy posiłek jest w Twoim planie.</p>` : `<div class="card small">Brak planu na najbliższe dni. Janek ustawia go w swojej apce.</div>`;
+      el.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => { kOpen = kOpen === b.dataset.k ? null : b.dataset.k; draw(); }));
+    };
+    draw();
+  }).catch(onErr);
+}
+const zSegs = () => `<div class="chips"><button class="chip ${zSeg === "lista" ? "on" : ""}" data-zs="lista">Lista zakupów</button><button class="chip ${zSeg === "kuchnia" ? "on" : ""}" data-zs="kuchnia">Przepisy</button></div>`;
+const bindSegs = () => app$.querySelectorAll("[data-zs]").forEach((b) => (b.onclick = () => { zSeg = b.dataset.zs; render(); }));
+
 function viewZakupy() {
-  shell("Zakupy", "Wspólna lista: odhaczenie widzi też Janek.", `
+  if (zSeg === "kuchnia") return viewKuchnia();
+  shell("Zakupy", "Wspólna lista: odhaczenie widzi też Janek.", `${zSegs()}
     <div class="card"><div class="addrow"><input id="add" type="text" placeholder="Dopisz (np. papier, mleko)"><button class="btn" id="addb">+</button></div></div>
     <div id="list"><div class="card small">Ładowanie…</div></div>`);
+  bindSegs();
   let auto = [], checks = {}, extra = [], meta = {};
   const draw = () => {
     const items = [
