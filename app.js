@@ -141,43 +141,124 @@ async function applyJanekEdits() {
   }
   return done;
 }
+const SILA_SETS = 3, REST = 75;
+let restEnd = 0, restTimer = null;
 function silaCard(el, today) {
   const set = F.doc(db, "users", user.uid, "settings", "main");
   const stRef = F.doc(db, "users", user.uid, "strength", "state");
-  Promise.all([F.getDoc(set), F.getDoc(stRef), F.getDoc(H("days", iso(today))), F.getDoc(H("days", iso(addDays(today, -1))))]).then(([s, st, d0, d1]) => {
+  const id = iso(today);
+  Promise.all([F.getDoc(set), F.getDoc(stRef), F.getDoc(H("days", id)), F.getDoc(H("days", iso(addDays(today, -1))))]).then(([s, st, d0, d1]) => {
     const cfg = s.data() || {};
-    if (!cfg.strength) return (el.innerHTML = "");
-    const state = silaState(st.data()?.ex), dates = st.data()?.dates || [];
-    const thisWeek = dates.filter((x) => x >= iso(monday(today))).length;
-    const doneToday = dates.includes(iso(today));
     const ok = silaOkDay(d0.data()?.julkaShift, d1.data()?.julkaShift);
-    const list = SILA.map((e) => { const x = state[e.k]; return `<div class="row"><div class="grow">${esc(e.n)}</div><div class="kcal">3 × ${x.reps}${x.kg ? ` · ${x.kg} kg` : x.lower ? ` · blat niżej ×${x.lower}` : ""}</div></div>`; }).join("");
+    if (!cfg.strength) {
+      // Siła wyłączona: zaproszenie zamiast pustki, tylko w dzień, w który i tak można ćwiczyć.
+      el.innerHTML = !ok ? "" : `<div class="card"><h2>Siła · 20 min</h2><p style="margin:0 0 10px">4 ćwiczenia z hantlem w domu, 3 razy w tygodniu w dni wolne. Apka sama dokłada powtórzenia i ciężar.</p><button class="btn" id="silaOn1">Włącz trening</button></div>`;
+      const b = document.getElementById("silaOn1"); if (b) b.onclick = async () => { await F.setDoc(set, { strength: true }, { merge: true }); silaCard(el, today); };
+      return;
+    }
+    const data = st.data() || {};
+    const state = silaState(data.ex), dates = data.dates || [];
+    const thisWeek = dates.filter((x) => x >= iso(monday(today))).length;
+    const doneToday = dates.includes(id);
     const streak = silaStreak(dates);
-    el.innerHTML = `<div class="card"><h2>Siła · 20 min</h2>${
-      doneToday ? `<p>Zrobione dziś ✓ ${streak >= 2 ? `Seria: ${streak} tyg.` : ""}</p>${st.data()?.prevDay === iso(today) && st.data()?.prevEx ? `<button class="btn ghost" id="silaUndo">Cofnij</button>` : ""}` :
-      !ok ? `<p class="small">Dziś odpoczynek: trening tylko w dni wolne i nigdy po nocce.</p>` :
-      thisWeek >= SILA_WEEK ? `<p class="small">W tym tygodniu już ${thisWeek} razy. Wystarczy, odpoczynek też buduje.</p>` :
-      `${list}<p class="small" style="margin:8px 0">Przerwa 60–90 s. Ostatnie 2 powtórzenia mają być ciężkie, ale czyste.</p><button class="btn" id="silaDone">Zrobione</button>`
-    }</div>`;
-    const b = document.getElementById("silaDone");
-    if (b) b.onclick = async () => {
+    const prog = data.today?.date === id ? data.today.sets || {} : {};
+    const setsOf = (k) => prog[k] || Array(SILA_SETS).fill(false);
+    const total = SILA.length * SILA_SETS, doneN = SILA.reduce((a, e) => a + setsOf(e.k).filter(Boolean).length, 0);
+    const finish = async () => {
       const next = Object.fromEntries(SILA.map((e) => [e.k, silaNext(state[e.k])]));
-      const nd = [...new Set([...dates, iso(today)])].sort().slice(-120);
-      await F.setDoc(stRef, { ex: next, dates: nd, prevEx: state, prevDay: iso(today) }, { merge: true });
+      const nd = [...new Set([...dates, id])].sort().slice(-120);
+      await F.setDoc(stRef, { ex: next, dates: nd, prevEx: state, prevDay: id, today: F.deleteField() }, { merge: true });
       await silaPublish(nd, !!cfg.shareStrength, next);
-      silaCard(el, today);
+      restEnd = 0; silaCard(el, today);
     };
+    if (doneToday) {
+      el.innerHTML = `<div class="card"><h2>Siła · zrobione ✓</h2><p style="margin:0">${streak >= 2 ? `Seria: <b>${streak} tyg.</b> z rzędu. ` : ""}Następnym razem: ${SILA.map((e) => `${esc(e.n.split(" ")[0].toLowerCase())} ${state[e.k].reps}${state[e.k].kg ? `×${state[e.k].kg} kg` : ""}`).join(", ")}.</p>
+        ${data.prevDay === id && data.prevEx ? `<button class="btn ghost" id="silaUndo" style="margin-top:10px">Cofnij</button>` : ""}</div>`;
+    } else if (!ok) {
+      el.innerHTML = `<div class="card"><h2>Siła</h2><p class="small" style="margin:0">Dziś odpoczynek: trening tylko w dni wolne i nigdy po nocce.${thisWeek ? ` W tym tygodniu: ${thisWeek} z ${SILA_WEEK}.` : ""}</p></div>`;
+    } else if (thisWeek >= SILA_WEEK) {
+      el.innerHTML = `<div class="card"><h2>Siła</h2><p class="small" style="margin:0">W tym tygodniu już ${thisWeek} razy. Wystarczy, odpoczynek też buduje.</p></div>`;
+    } else {
+      const rows = SILA.map((e) => { const x = state[e.k], sets = setsOf(e.k);
+        return `<div class="row"><div class="grow">${esc(e.n)}<div class="small">${x.reps} powt.${x.kg ? ` · ${x.kg} kg` : x.lower ? ` · blat niżej ×${x.lower}` : ""}</div></div>
+          <div class="sets">${sets.map((on, i) => `<button class="check ${on ? "on" : ""}" data-k="${e.k}" data-i="${i}" aria-label="Seria ${i + 1}">${on ? "✓" : i + 1}</button>`).join("")}</div></div>`; }).join("");
+      el.innerHTML = `<div class="card train"><h2>Siła · 20 min · ${thisWeek + 1}. w tym tyg.</h2>
+        <div class="bar"><i style="width:${Math.round((doneN / total) * 100)}%"></i></div>
+        ${rows}<div id="rest" class="small" style="margin:8px 0">Przerwa 60–90 s. Ostatnie 2 powtórzenia mają być ciężkie, ale czyste.</div>
+        <button class="btn" id="silaDone">${doneN === total ? "Zakończ trening" : doneN ? `Zakończ (${doneN} z ${total} serii)` : "Zrobione wszystko"}</button></div>`;
+      el.querySelectorAll(".sets .check").forEach((b) => (b.onclick = async () => {
+        const k = b.dataset.k, i = +b.dataset.i, arr = [...setsOf(k)]; arr[i] = !arr[i];
+        const np = { ...prog, [k]: arr };
+        await F.setDoc(stRef, { today: { date: id, sets: np } }, { merge: true });
+        if (arr[i]) restEnd = Date.now() + REST * 1000;
+        const all = SILA.every((e) => (np[e.k] || []).filter(Boolean).length === SILA_SETS);
+        if (all) return finish();
+        silaCard(el, today);
+      }));
+      document.getElementById("silaDone").onclick = finish;
+      // Odliczanie przerwy po odhaczeniu serii.
+      clearInterval(restTimer);
+      const tick = () => { const r = document.getElementById("rest"); if (!r) return clearInterval(restTimer); const left = Math.ceil((restEnd - Date.now()) / 1000);
+        if (left > 0) r.innerHTML = `<span class="timer">Przerwa ${left} s</span>`; else if (restEnd) { r.innerHTML = `<b>Następna seria</b>`; restEnd = 0; navigator.vibrate?.(200); clearInterval(restTimer); } };
+      if (restEnd > Date.now()) { tick(); restTimer = setInterval(tick, 1000); }
+    }
     // Cofnięcie „Zrobione” z dziś: wraca poprzednia progresja (QA AAU5).
     const u = document.getElementById("silaUndo");
     if (u) u.onclick = async () => {
-      if (st.data()?.prevDay !== iso(today)) return;
-      const nd = dates.filter((x) => x !== iso(today));
-      await F.setDoc(stRef, { ex: st.data().prevEx, dates: nd, prevEx: F.deleteField(), prevDay: F.deleteField() }, { merge: true });
-      await silaPublish(nd, !!cfg.shareStrength, silaState(st.data().prevEx));
+      if (data.prevDay !== id) return;
+      const nd = dates.filter((x) => x !== id);
+      await F.setDoc(stRef, { ex: data.prevEx, dates: nd, prevEx: F.deleteField(), prevDay: F.deleteField() }, { merge: true });
+      await silaPublish(nd, !!cfg.shareStrength, silaState(data.prevEx));
       silaCard(el, today);
     };
   }).catch(onErr);
 }
+
+// ---------- radar słodyczy: wieczorem (albo na nocce) jedna karta, prywatnie u Julki ----------
+const SWAPS = [["Jogurt naturalny z owocami", 150], ["2 kostki gorzkiej czekolady", 60], ["Banan albo jabłko", 90], ["Herbata owocowa i 10 min przerwy", 0]];
+const shiftKind = (sh) => (!sh ? "wolne" : /noc/i.test(sh) ? "noc" : /(dzien|dzień)/i.test(sh) ? "dzien" : "wolne");
+const SHIFT_TXT = { dzien: "Zmiana 6–18", noc: "Nocka 18–6", wolne: "Wolne" };
+function radarCard(el, today, shift) {
+  const h = new Date().getHours(), kind = shiftKind(shift);
+  const show = kind === "noc" ? h >= 20 || h < 5 : h >= 16;
+  if (!show) return (el.innerHTML = "");
+  const id = iso(today), ref = F.doc(db, "users", user.uid, "sweets", id);
+  unsubs.push(F.onSnapshot(F.query(F.collection(db, "users", user.uid, "sweets"), F.where(F.documentId(), ">=", iso(addDays(today, -14)))), (q) => {
+    const all = Object.fromEntries(q.docs.map((d) => [d.id, d.data()]));
+    const me = all[id];
+    const wk = Object.entries(all).filter(([k]) => k >= iso(monday(today)));
+    const held = wk.filter(([, v]) => v.held).length;
+    el.innerHTML = `<div class="card"><h2>Ochota na słodkie?</h2>${me ? `<p style="margin:0">${me.held ? "Wytrzymałaś dziś ✓" : "Zapisane. Jutro nowy dzień, bez liczenia winy."} ${wk.length ? `<span class="small">W tym tygodniu ${held} z ${wk.length} wieczorów bez słodyczy.</span>` : ""}</p><button class="link" id="swUndo">Zmień</button>` : `
+      <p class="small" style="margin:0 0 8px">${kind === "noc" ? "Na nocce automat kusi najbardziej. Zamiast batonika:" : "Wieczorem ochota rośnie. Zamiast batonika:"}</p>
+      ${SWAPS.map(([n, k]) => `<div class="row"><div class="grow">${esc(n)}</div><div class="kcal">${k ? `≈ ${k} kcal` : "0 kcal"}</div></div>`).join("")}
+      <div class="two"><button class="btn" id="swHeld">Wytrzymałam</button><button class="btn ghost" id="swAte">Zjadłam słodkie</button></div>`}</div>`;
+    const put = (held) => F.setDoc(ref, { held, at: Date.now() });
+    const a = document.getElementById("swHeld"); if (a) a.onclick = () => put(true);
+    const b = document.getElementById("swAte"); if (b) b.onclick = () => put(false);
+    const c = document.getElementById("swUndo"); if (c) c.onclick = () => F.deleteDoc(ref);
+  }, (e) => { console.warn("radar", e?.message); el.innerHTML = ""; }));
+}
+
+// ---------- waga rano: szybki wpis na Dziś ----------
+function weighCard(el, today) {
+  if (new Date().getHours() >= 13) return (el.innerHTML = "");
+  const ref = F.doc(db, "users", user.uid, "weights", iso(today));
+  unsubs.push(F.onSnapshot(ref, (s) => {
+    if (s.exists()) return (el.innerHTML = `<div class="card"><div class="toggle"><div><h2 style="margin:0">Waga rano</h2></div><div class="kcal">${fmt1(s.data().kg)} kg ✓</div></div></div>`);
+    el.innerHTML = `<div class="card"><h2>Waga rano · tylko dla mnie</h2><div class="addrow"><input id="kg0" type="number" inputmode="decimal" step="0.1" placeholder="kg, na czczo"><button class="btn" id="kg0b">Zapisz</button></div></div>`;
+    document.getElementById("kg0b").onclick = () => {
+      const v = parseFloat(String(document.getElementById("kg0").value).replace(",", "."));
+      if (v >= 30 && v <= 250) F.setDoc(ref, { kg: v, at: Date.now() });
+    };
+  }, () => (el.innerHTML = "")));
+}
+
+// Pierścień kcal: zjedzone z planu (orientacyjnie, Julka nie liczy kalorii).
+function ring(part, total) {
+  const r = 34, c = 2 * Math.PI * r, f = total ? Math.min(1, part / total) : 0;
+  return `<svg class="ring" viewBox="0 0 80 80"><circle cx="40" cy="40" r="${r}" fill="none" stroke="var(--s3)" stroke-width="8"/><circle cx="40" cy="40" r="${r}" fill="none" stroke="var(--diet)" stroke-width="8" stroke-linecap="round" stroke-dasharray="${(c * f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 40 40)"/></svg>`;
+}
+const macro = (m) => (m.p != null ? `B ${Math.round(m.p)} · T ${Math.round(m.f)} · W ${Math.round(m.c)} g` : "");
 
 // ---------- próbny start: Julka sędziuje (R50) ----------
 function meetCard(el) {
@@ -214,9 +295,11 @@ function viewDzis() {
   const today = new Date();
   const d = addDays(today, dayIdx), id = iso(d);
   const chips = [...Array(7)].map((_, i) => `<button class="chip ${i === dayIdx ? "on" : ""}" data-i="${i}">${dayLabel(addDays(today, i), i)}</button>`).join("");
-  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="sila"></div><div id="days"><div class="card small">Ładowanie…</div></div>`);
+  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="jdays"></div>`);
   if (dayIdx === 0) silaCard(document.getElementById("sila"), today);
   if (dayIdx === 0) meetCard(document.getElementById("meet"));
+  if (dayIdx === 0) weighCard(document.getElementById("weigh"), today);
+  let radarOn = false;
   app$.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { dayIdx = +b.dataset.i; render(); }));
   // Wspólny progres: zamiana posiłku (swojego albo Janka, gdy pozwoli) idzie prośbą do apki Janka, która ją wprowadza.
   let x = {}, allowJ = false, pend = [], open = null;
@@ -231,24 +314,30 @@ function viewDzis() {
   function drawDay() {
     const ju = x.julka?.meals || [], ja = x.janek?.meals || [], eaten = x.julkaEaten || {};
     const sum = ju.reduce((a, m) => a + (m.kcal || 0), 0), ate = ju.filter((m) => eaten[m.slot]).reduce((a, m) => a + (m.kcal || 0), 0);
-    const shift = x.julkaShift ? `<span class="tag">${esc(x.julkaShift)}</span>` : "";
+    const kind = shiftKind(x.julkaShift);
+    if (dayIdx === 0 && !radarOn) { radarOn = true; radarCard(document.getElementById("radar"), today, x.julkaShift); }
+    const mac = ju.reduce((a, m) => ({ p: a.p + (m.p || 0), f: a.f + (m.f || 0), c: a.c + (m.c || 0) }), { p: 0, f: 0, c: 0 });
+    const hasMac = ju.some((m) => m.p != null);
+    const tip = kind === "noc" ? "Nocka: główny posiłek przed wyjściem, przekąska ok. 1:00, szejk rano przed snem." : kind === "dzien" ? "Zmiana od 6: drugie śniadanie zabierz ze sobą, obiad po powrocie." : "Dzień wolny: jedz o swoich porach, bez pośpiechu.";
+    document.getElementById("sum").innerHTML = ju.length ? `<div class="card hero"><div class="ringbox">${ring(ate, sum)}<div class="ringtxt"><b>${Math.round(ate)}</b><span>z ≈ ${Math.round(sum)}</span></div></div>
+      <div class="grow"><h2>${SHIFT_TXT[kind]}</h2><div class="small">${tip}</div>${hasMac ? `<div class="macros"><span>B ${Math.round(mac.p)} g</span><span>T ${Math.round(mac.f)} g</span><span>W ${Math.round(mac.c)} g</span></div>` : ""}</div></div>` : "";
     const swapBtn = (who, m) => m.mealId ? `<button class="del" data-swap="${who + esc(m.slot)}" aria-label="Zamień">⇄</button>` : "";
     const mine = ju.length ? ju.map((m) => `
       <div class="row ${eaten[m.slot] ? "done" : ""}">
         <button class="check ${eaten[m.slot] ? "on" : ""}" data-slot="${esc(m.slot)}" aria-label="Zjedzone">${eaten[m.slot] ? "✓" : ""}</button>
-        <div class="grow"><div class="small">${esc(m.label)}</div>${esc(m.name)}${pendTxt("julka", m.slot)}</div><div class="kcal">≈ ${Math.round(m.kcal || 0)} kcal</div>${swapBtn("julka", m)}
+        <div class="grow"><div class="small">${esc(m.label)}</div>${esc(m.name)}${macro(m) ? `<div class="small">${macro(m)}</div>` : ""}${pendTxt("julka", m.slot)}</div><div class="kcal">≈ ${Math.round(m.kcal || 0)} kcal</div>${swapBtn("julka", m)}
       </div>${altsBox("julka", m)}`).join("") : `<p class="small">Brak planu na ten dzień. Janek ustawia go w swojej apce.</p>`;
     const his = ja.length ? ja.map((m) => `
       <div class="row ${m.eaten ? "done" : ""}"><div class="grow"><div class="small">${esc(m.label)}</div>${esc(m.name)}${pendTxt("janek", m.slot)}</div><div class="kcal">${m.eaten ? "✓ " : ""}${Math.round(m.kcal || 0)} kcal</div>${allowJ && !m.eaten ? swapBtn("janek", m) : ""}</div>${altsBox("janek", m)}`).join("") : `<p class="small">Brak planu.</p>`;
     document.getElementById("days").innerHTML = `
-      <div class="card"><h2>Moje posiłki${shift}</h2>${mine}${ju.length ? `<p class="small" style="margin:10px 0 0">Zjedzone ≈ ${Math.round(ate)} z ≈ ${Math.round(sum)} kcal (orientacyjnie)</p>` : ""}</div>
-      <div class="card"><h2>Janek</h2>${his}</div>`;
+      <div class="card"><h2>Moje posiłki</h2>${mine}${ju.length ? `<p class="small" style="margin:10px 0 0">Zjedzone ≈ ${Math.round(ate)} z ≈ ${Math.round(sum)} kcal (orientacyjnie). ⇄ zamienia na podobne kcal.</p>` : ""}</div>`;
+    document.getElementById("jdays").innerHTML = `<div class="card"><h2>Janek je dziś</h2>${his}</div>`;
     document.querySelectorAll("#days .check").forEach((b) => (b.onclick = () => {
       const on = !eaten[b.dataset.slot];
       F.setDoc(H("days", id), { julkaEaten: { [b.dataset.slot]: on }, julkaEatenAt: Date.now() }, { merge: true });
     }));
-    document.querySelectorAll("#days [data-swap]").forEach((b) => (b.onclick = () => { open = open === b.dataset.swap ? null : b.dataset.swap; drawDay(); }));
-    document.querySelectorAll("#days [data-alt]").forEach((b) => (b.onclick = async () => {
+    document.querySelectorAll("#days [data-swap], #jdays [data-swap]").forEach((b) => (b.onclick = () => { open = open === b.dataset.swap ? null : b.dataset.swap; drawDay(); }));
+    document.querySelectorAll("#days [data-alt], #jdays [data-alt]").forEach((b) => (b.onclick = async () => {
       const name = b.textContent.split(" · ")[0];
       await F.addDoc(HC("edits"), { kind: "meal", person: b.dataset.who, date: id, slot: b.dataset.slot, mealId: +b.dataset.alt, name, by: myName, at: Date.now(), status: "new" });
       open = null; drawDay();
@@ -442,7 +531,7 @@ function viewJa() {
       await silaPublish(st?.data()?.dates || [], on, silaState(st?.data()?.ex));
     };
   };
-  unsubs.push(F.onSnapshot(F.query(F.collection(db, "users", user.uid, "weights"), F.orderBy(F.documentId()), F.limitToLast(120)), (s) => {
+  unsubs.push(F.onSnapshot(F.query(F.collection(db, "users", user.uid, "weights"), F.where(F.documentId(), ">=", iso(addDays(new Date(), -180)))), (s) => {
     ws = s.docs.map((d) => ({ t: new Date(d.id + "T12:00:00").getTime(), v: d.data().kg })).filter((x) => x.v);
     draw(); publish();
   }, onErr));
