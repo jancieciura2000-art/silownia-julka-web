@@ -245,11 +245,85 @@ function weighCard(el, today) {
   const ref = F.doc(db, "users", user.uid, "weights", iso(today));
   unsubs.push(F.onSnapshot(ref, (s) => {
     if (s.exists()) return (el.innerHTML = `<div class="card"><div class="toggle"><div><h2 style="margin:0">Waga rano</h2></div><div class="kcal">${fmt1(s.data().kg)} kg ✓</div></div></div>`);
-    el.innerHTML = `<div class="card"><h2>Waga rano · tylko dla mnie</h2><div class="addrow"><input id="kg0" type="number" inputmode="decimal" step="0.1" placeholder="kg, na czczo"><button class="btn" id="kg0b">Zapisz</button></div></div>`;
+    el.innerHTML = `<div class="card"><h2>Waga rano · tylko dla mnie</h2><div class="addrow"><input id="kg0" type="text" inputmode="decimal" step="0.1" placeholder="kg, na czczo"><button class="btn" id="kg0b">Zapisz</button></div></div>`;
     document.getElementById("kg0b").onclick = () => {
       const v = parseFloat(String(document.getElementById("kg0").value).replace(",", "."));
       if (v >= 30 && v <= 250) F.setDoc(ref, { kg: v, at: Date.now() });
     };
+  }, () => (el.innerHTML = "")));
+}
+
+// ---------- dziennik prywatny dnia: sen i kroki (users/{uid}/log/{data}) ----------
+const LOG = (id) => F.doc(db, "users", user.uid, "log", id);
+const STEPS_GOAL = 7000;
+const CAF = { dzien: "Kawa do 13:00, potem herbata owocowa. Po 18:00 drzemka najwyżej 20 min.", noc: "Na nocce kawa tylko do 1:00. Rano okulary przeciwsłoneczne w drodze do domu i od razu spać, w ciemności.", wolne: "Kawa do 14:00. Rano 10 min światła dziennego, wieczorem ekran ciemniej." };
+function bodyCard(el, today, shift) {
+  const id = iso(today), kind = shiftKind(shift);
+  unsubs.push(F.onSnapshot(LOG(id), (snap) => {
+    const x = snap.data() || {};
+    const sleepChips = [5, 6, 7, 8, 9].map((h) => `<button class="chip ${x.sleep === h ? "on" : ""}" data-sleep="${h}">${h === 9 ? "9+" : h} h</button>`).join("");
+    el.innerHTML = `<div class="card"><h2>Sen i kroki</h2>
+      <p class="small" style="margin:0 0 6px">Ile spałaś${kind === "noc" ? " przed nocką" : ""}?</p><div class="chips" style="margin-bottom:8px">${sleepChips}</div>
+      <p class="small" style="margin:0 0 10px">${CAF[kind]}</p>
+      <div class="addrow"><input id="stp" type="number" inputmode="numeric" placeholder="Kroki dziś (Zdrowie)" value="${x.steps ?? ""}"><button class="btn" id="stpb">OK</button></div>
+      ${x.steps != null ? `<div class="bar" style="margin-top:8px"><i style="width:${Math.min(100, Math.round((x.steps / STEPS_GOAL) * 100))}%;background:var(--diet)"></i></div><p class="small" style="margin:4px 0 0">${x.steps.toLocaleString("pl-PL")} z ${STEPS_GOAL.toLocaleString("pl-PL")}${x.steps >= STEPS_GOAL ? " ✓" : ""}</p>` : ""}</div>`;
+    el.querySelectorAll("[data-sleep]").forEach((b) => (b.onclick = () => F.setDoc(LOG(id), { sleep: +b.dataset.sleep, at: Date.now() }, { merge: true })));
+    document.getElementById("stpb").onclick = () => { const v = parseInt(document.getElementById("stp").value, 10); if (v >= 0 && v < 100000) F.setDoc(LOG(id), { steps: v, at: Date.now() }, { merge: true }); };
+  }, () => (el.innerHTML = "")));
+}
+
+// Dzień na plus (jak w apce Janka, w wersji Julki): posiłki z planu, wieczór bez słodyczy, sen ≥ 6 h, kroki.
+const PLUS = [["meals", "3 posiłki z planu"], ["sweet", "Wieczór bez słodyczy"], ["sleep", "Sen 6 h+"], ["steps", `${STEPS_GOAL / 1000} tys. kroków`]];
+function plusOf(day, sweets, log) {
+  const ju = day?.julka?.meals || [], eaten = day?.julkaEaten || {};
+  return { meals: ju.length > 0 && ju.filter((m) => eaten[m.slot]).length >= Math.min(3, ju.length), sweet: sweets?.held === true, sleep: (log?.sleep || 0) >= 6, steps: (log?.steps || 0) >= STEPS_GOAL };
+}
+const plusCount = (p) => Object.values(p).filter(Boolean).length;
+
+// ---------- Tydzień: plan i podsumowanie od poniedziałku ----------
+function viewTydzien() {
+  const m = monday(new Date());
+  shell("Tydzień", `od ${m.getDate()} ${GEN[m.getMonth()]}`, `<div id="wk"><div class="card small">Ładowanie…</div></div>`);
+  const ids = [...Array(7)].map((_, i) => iso(addDays(m, i)));
+  Promise.all([
+    Promise.all(ids.map((id) => F.getDoc(H("days", id)).then((x) => x.data() || null).catch(() => null))),
+    F.getDocs(F.query(F.collection(db, "users", user.uid, "sweets"), F.where(F.documentId(), ">=", ids[0]))).catch(() => null),
+    F.getDocs(F.query(F.collection(db, "users", user.uid, "log"), F.where(F.documentId(), ">=", ids[0]))).catch(() => null),
+    F.getDoc(F.doc(db, "users", user.uid, "strength", "state")).catch(() => null),
+    F.getDocs(F.query(F.collection(db, "users", user.uid, "weights"), F.where(F.documentId(), ">=", ids[0]))).catch(() => null),
+  ]).then(([days, sw, lg, st, ws]) => {
+    const swm = Object.fromEntries((sw?.docs || []).map((x) => [x.id, x.data()]));
+    const lgm = Object.fromEntries((lg?.docs || []).map((x) => [x.id, x.data()]));
+    const wsm = Object.fromEntries((ws?.docs || []).map((x) => [x.id, x.data().kg]));
+    const tr = new Set(st?.data()?.dates || []);
+    const today = iso(new Date());
+    let plusDays = 0;
+    const rows = ids.map((id, i) => {
+      const d = days[i], k = shiftKind(d?.julkaShift), p = plusOf(d, swm[id], lgm[id]), n = plusCount(p);
+      const kcal = (d?.julka?.meals || []).reduce((a, x) => a + (x.kcal || 0), 0);
+      if (id <= today && n >= 3) plusDays++;
+      const dd = new Date(id + "T12:00:00");
+      return `<div class="row ${id === today ? "today" : ""}"><div style="width:44px"><b>${DAYS[dd.getDay()]}</b><div class="small">${dd.getDate()}.${String(dd.getMonth() + 1).padStart(2, "0")}</div></div>
+        <div class="grow"><span class="tag" style="margin:0">${SHIFT_TXT[k]}</span>${tr.has(id) ? ` <span class="tag">siła ✓</span>` : ""}${wsm[id] ? ` <span class="tag">${fmt1(wsm[id])} kg</span>` : ""}
+          <div class="small" style="margin-top:4px">${kcal ? `plan ≈ ${Math.round(kcal)} kcal` : "brak planu"}</div></div>
+        ${id <= today ? `<div class="pdots">${PLUS.map(([key]) => `<i class="${p[key] ? "ok" : ""}"></i>`).join("")}</div>` : ""}</div>`;
+    }).join("");
+    const past = ids.filter((x) => x <= today).length;
+    document.getElementById("wk").innerHTML = `<div class="card"><h2>Dni na plus · ${plusDays} z ${past}</h2><p class="small" style="margin:0">Dzień na plus = co najmniej 3 z 4: ${PLUS.map(([, t]) => t.toLowerCase()).join(", ")}.</p></div>
+      <div class="card">${rows}</div>`;
+  }).catch(onErr);
+}
+
+// ---------- pas (prywatnie): raz w tygodniu, rano ----------
+function waistCard() {
+  const el = document.getElementById("waist"); if (!el) return;
+  unsubs.push(F.onSnapshot(F.query(F.collection(db, "users", user.uid, "waist"), F.where(F.documentId(), ">=", iso(addDays(new Date(), -365)))), (q) => {
+    const pts = q.docs.map((d) => ({ t: new Date(d.id + "T12:00:00").getTime(), v: d.data().cm })).filter((x) => x.v).sort((a, b) => a.t - b.t);
+    const last = pts[pts.length - 1], first = pts[0];
+    el.innerHTML = `<div class="card"><h2>Pas · tylko dla mnie</h2>
+      ${last ? `<div class="big">${fmt1(last.v)} cm</div><p class="small">${pts.length > 1 ? `${sign(last.v - first.v)} cm od pierwszego pomiaru` : "pierwszy pomiar"}. Mierz raz w tygodniu, rano, na wysokości pępka.</p>${chart(pts)}` : `<p class="small">Centymetr mówi więcej niż waga, gdy ćwiczysz. Mierz raz w tygodniu rano, na wysokości pępka.</p>`}
+      <div class="addrow" style="margin-top:10px"><input id="cm" type="text" inputmode="decimal" step="0.5" placeholder="Pas dziś (cm)"><button class="btn" id="cmb">Zapisz</button></div></div>`;
+    document.getElementById("cmb").onclick = () => { const v = parseFloat(String(document.getElementById("cm").value).replace(",", ".")); if (v >= 40 && v <= 200) F.setDoc(F.doc(db, "users", user.uid, "waist", iso(new Date())), { cm: v, at: Date.now() }); };
   }, () => (el.innerHTML = "")));
 }
 
@@ -295,7 +369,7 @@ function viewDzis() {
   const today = new Date();
   const d = addDays(today, dayIdx), id = iso(d);
   const chips = [...Array(7)].map((_, i) => `<button class="chip ${i === dayIdx ? "on" : ""}" data-i="${i}">${dayLabel(addDays(today, i), i)}</button>`).join("");
-  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="jdays"></div>`);
+  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
   if (dayIdx === 0) silaCard(document.getElementById("sila"), today);
   if (dayIdx === 0) meetCard(document.getElementById("meet"));
   if (dayIdx === 0) weighCard(document.getElementById("weigh"), today);
@@ -315,7 +389,7 @@ function viewDzis() {
     const ju = x.julka?.meals || [], ja = x.janek?.meals || [], eaten = x.julkaEaten || {};
     const sum = ju.reduce((a, m) => a + (m.kcal || 0), 0), ate = ju.filter((m) => eaten[m.slot]).reduce((a, m) => a + (m.kcal || 0), 0);
     const kind = shiftKind(x.julkaShift);
-    if (dayIdx === 0 && !radarOn) { radarOn = true; radarCard(document.getElementById("radar"), today, x.julkaShift); }
+    if (dayIdx === 0 && !radarOn) { radarOn = true; radarCard(document.getElementById("radar"), today, x.julkaShift); bodyCard(document.getElementById("body"), today, x.julkaShift); }
     const mac = ju.reduce((a, m) => ({ p: a.p + (m.p || 0), f: a.f + (m.f || 0), c: a.c + (m.c || 0) }), { p: 0, f: 0, c: 0 });
     const hasMac = ju.some((m) => m.p != null);
     const tip = kind === "noc" ? "Nocka: główny posiłek przed wyjściem, przekąska ok. 1:00, szejk rano przed snem." : kind === "dzien" ? "Zmiana od 6: drugie śniadanie zabierz ze sobą, obiad po powrocie." : "Dzień wolny: jedz o swoich porach, bez pośpiechu.";
@@ -426,7 +500,7 @@ function viewPostepy() {
   if (seg === "jas") {
     shell("Progres", "", `${segs}<div id="janek"><div class="card small">Ładowanie…</div></div><div id="plan"></div><div id="edits"></div>`);
   } else {
-    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="silaHist"></div><div id="sweetHist"></div><div id="silaSet"></div><div id="shareSet"></div>`);
+    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="waist"></div><div id="silaHist"></div><div id="sweetHist"></div><div id="silaSet"></div><div id="shareSet"></div>`);
   }
   app$.querySelectorAll("[data-seg]").forEach((b) => (b.onclick = () => { seg = b.dataset.seg; localStorage.setItem("seg", seg); render(); }));
   if (seg === "jas") return viewJas();
@@ -496,7 +570,7 @@ function histCards() {
 }
 
 function viewJa() {
-  histCards();
+  histCards(); waistCard();
   applyJanekEdits().then((l) => { const el = document.getElementById("fromJ"); if (el && l.length) el.innerHTML = `<div class="card"><h2>Janek zmienił</h2>${l.map((t) => `<p class="small" style="margin:4px 0">${esc(t)}</p>`).join("")}</div>`; }).catch(() => {});
   const settings = F.doc(db, "users", user.uid, "settings", "main");
   let share = false, ws = [];
@@ -509,7 +583,7 @@ function viewJa() {
         return a1 != null && a0 != null ? `<p class="small" style="margin:6px 0 0">Tydzień do tygodnia: <b class="${a1 - a0 < 0 ? "good" : ""}">${sign(a1 - a0)} kg</b>. Waga skacze z dnia na dzień, liczy się średnia.</p>` : ""; })()}
       ${ws.length ? `<details style="margin-top:8px"><summary class="small">Ostatnie ważenia</summary>${ws.slice(-10).reverse().map((x) => { const d = new Date(x.t);
         return `<div class="row"><div class="grow small">${DAYS[d.getDay()]} ${d.getDate()}.${String(d.getMonth() + 1).padStart(2, "0")}</div><div class="kcal">${fmt1(x.v)} kg</div><button class="del" data-wdel="${iso(d)}" aria-label="Usuń">×</button></div>`; }).join("")}</details>` : ""}
-      <div class="addrow" style="margin-top:10px"><input id="kg" type="number" inputmode="decimal" step="0.1" placeholder="Waga dziś (kg)"><button class="btn" id="kgb">Zapisz</button></div>
+      <div class="addrow" style="margin-top:10px"><input id="kg" type="text" inputmode="decimal" step="0.1" placeholder="Waga dziś (kg)"><button class="btn" id="kgb">Zapisz</button></div>
       <div class="toggle" style="margin-top:14px"><div><div>Pokaż Jankowi</div><div class="small">Średnią, zmianę i wykres tygodni, bez pojedynczych ważeń.</div></div><button class="sw ${share ? "on" : ""}" id="share" aria-label="Pokaż Jankowi"></button></div>
     </div>`;
     document.querySelectorAll("[data-wdel]").forEach((b) => (b.onclick = () => F.deleteDoc(F.doc(db, "users", user.uid, "weights", b.dataset.wdel))));
@@ -579,7 +653,7 @@ function render() {
   localStorage.setItem("tab", tab);
   nav$.classList.remove("hidden");
   nav$.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
-  ({ dzis: viewDzis, zakupy: viewZakupy, pakt: viewPakt, postepy: viewPostepy }[tab] || viewDzis)();
+  ({ dzis: viewDzis, tydzien: viewTydzien, zakupy: viewZakupy, pakt: viewPakt, postepy: viewPostepy }[tab] || viewDzis)();
   if (tab === "postepy") app$.insertAdjacentHTML("beforeend", `<button class="link" id="out">Wyloguj</button>`) || (document.getElementById("out").onclick = () => A.signOut(auth));
 }
 nav$.querySelectorAll("button").forEach((b) => (b.onclick = () => { tab = b.dataset.tab; render(); }));

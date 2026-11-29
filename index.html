@@ -64,6 +64,8 @@ svg.chart{width:100%;height:120px;display:block}
 .bar{height:6px;border-radius:3px;background:var(--s2);overflow:hidden;margin:2px 0 6px}.bar i{display:block;height:100%;background:var(--train);border-radius:3px}
 .timer{font-size:18px;font-weight:700;color:var(--train);font-variant-numeric:tabular-nums}
 .two{display:flex;gap:8px;margin-top:10px}.two .btn{flex:1}
+.pdots{display:grid;grid-template-columns:repeat(2,10px);gap:4px}.pdots i{width:10px;height:10px;border-radius:50%;background:var(--s3)}.pdots i.ok{background:var(--good)}
+.row.today b{color:var(--diet)}
 .chartbox{position:relative}.ylab{position:absolute;right:0;font-size:11px;color:var(--muted);background:var(--s1);padding:0 4px;font-variant-numeric:tabular-nums}.ylab.top{top:0}.ylab.bot{bottom:0}
 .xlab{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
 details summary{cursor:pointer;padding:6px 0}
@@ -76,6 +78,7 @@ details summary{cursor:pointer;padding:6px 0}
 <div id="app"><p class="sub">Ładowanie…</p></div>
 <nav id="nav" class="hidden">
   <button data-tab="dzis" class="on"><span class="i">◐</span>Dziś</button>
+  <button data-tab="tydzien"><span class="i">▦</span>Tydzień</button>
   <button data-tab="zakupy"><span class="i">☰</span>Zakupy</button>
   <button data-tab="pakt"><span class="i">✦</span>Pakt</button>
   <button data-tab="postepy"><span class="i">↗</span>Progres</button>
