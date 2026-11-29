@@ -218,6 +218,8 @@ function silaCard(el, today) {
 const SWAPS = [["Jogurt naturalny z owocami", 150], ["2 kostki gorzkiej czekolady", 60], ["Banan albo jabłko", 90], ["Herbata owocowa i 10 min przerwy", 0]];
 const shiftKind = (sh) => (!sh ? "wolne" : /noc/i.test(sh) ? "noc" : /(dzien|dzień)/i.test(sh) ? "dzien" : "wolne");
 const SHIFT_TXT = { dzien: "Zmiana 6–18", noc: "Nocka 18–6", wolne: "Wolne" };
+// Gdy w apce Janka nie ma jej planów zmian: trzy zwykłe (te same klucze przyjmuje Android).
+const DEFAULT_SHIFTS = [{ key: "dzien", name: "Dzień 6–18" }, { key: "noc", name: "Nocka 18–6" }, { key: "wolne", name: "Wolne" }];
 function radarCard(el, today, shift) {
   const h = new Date().getHours(), kind = shiftKind(shift);
   const show = kind === "noc" ? h >= 20 || h < 5 : h >= 16;
@@ -255,19 +257,24 @@ function weighCard(el, today) {
 
 // ---------- dziennik prywatny dnia: sen i kroki (users/{uid}/log/{data}) ----------
 const LOG = (id) => F.doc(db, "users", user.uid, "log", id);
-const STEPS_GOAL = 7000;
+const STEPS_GOAL = 7000, WATER_GOAL = 8;
 const CAF = { dzien: "Kawa do 13:00, potem herbata owocowa. Po 18:00 drzemka najwyżej 20 min.", noc: "Na nocce kawa tylko do 1:00. Rano okulary przeciwsłoneczne w drodze do domu i od razu spać, w ciemności.", wolne: "Kawa do 14:00. Rano 10 min światła dziennego, wieczorem ekran ciemniej." };
 function bodyCard(el, today, shift) {
   const id = iso(today), kind = shiftKind(shift);
   unsubs.push(F.onSnapshot(LOG(id), (snap) => {
     const x = snap.data() || {};
     const sleepChips = [5, 6, 7, 8, 9].map((h) => `<button class="chip ${x.sleep === h ? "on" : ""}" data-sleep="${h}">${h === 9 ? "9+" : h} h</button>`).join("");
-    el.innerHTML = `<div class="card"><h2>Sen i kroki</h2>
+    const water = x.water || 0, wGoal = WATER_GOAL;
+    el.innerHTML = `<div class="card"><h2>Sen, woda i kroki</h2>
       <p class="small" style="margin:0 0 6px">Ile spałaś${kind === "noc" ? " przed nocką" : ""}?</p><div class="chips" style="margin-bottom:8px">${sleepChips}</div>
       <p class="small" style="margin:0 0 10px">${CAF[kind]}</p>
+      <div class="toggle" style="margin-bottom:10px"><div><div>Woda · ${water} z ${wGoal} szklanek${water >= wGoal ? " ✓" : ""}</div><div class="small">${kind === "noc" ? "Na nockę butelka 1,5 l, do 4:00 wypita." : kind === "dzien" ? "Butelka 1,5 l do pracy, druga połowa po powrocie." : "Szklanka do każdego posiłku i jedna rano."}</div></div>
+        <div class="sets"><button class="check" id="wMinus" aria-label="Mniej wody">−</button><button class="check on" id="wPlus" aria-label="Szklanka wody">+</button></div></div>
       <div class="addrow"><input id="stp" type="number" inputmode="numeric" placeholder="Kroki dziś (Zdrowie)" value="${x.steps ?? ""}"><button class="btn" id="stpb">OK</button></div>
       ${x.steps != null ? `<div class="bar" style="margin-top:8px"><i style="width:${Math.min(100, Math.round((x.steps / STEPS_GOAL) * 100))}%;background:var(--diet)"></i></div><p class="small" style="margin:4px 0 0">${x.steps.toLocaleString("pl-PL")} z ${STEPS_GOAL.toLocaleString("pl-PL")}${x.steps >= STEPS_GOAL ? " ✓" : ""}</p>` : ""}</div>`;
     el.querySelectorAll("[data-sleep]").forEach((b) => (b.onclick = () => F.setDoc(LOG(id), { sleep: +b.dataset.sleep, at: Date.now() }, { merge: true })));
+    document.getElementById("wPlus").onclick = () => F.setDoc(LOG(id), { water: Math.min(20, water + 1), at: Date.now() }, { merge: true });
+    document.getElementById("wMinus").onclick = () => F.setDoc(LOG(id), { water: Math.max(0, water - 1), at: Date.now() }, { merge: true });
     document.getElementById("stpb").onclick = () => { const v = parseInt(document.getElementById("stp").value, 10); if (v >= 0 && v < 100000) F.setDoc(LOG(id), { steps: v, at: Date.now() }, { merge: true }); };
   }, () => (el.innerHTML = "")));
 }
@@ -281,9 +288,11 @@ function plusOf(day, sweets, log) {
 const plusCount = (p) => Object.values(p).filter(Boolean).length;
 
 // ---------- Tydzień: plan i podsumowanie od poniedziałku ----------
+let wkOff = 0;
 function viewTydzien() {
-  const m = monday(new Date());
-  shell("Tydzień", `od ${m.getDate()} ${GEN[m.getMonth()]}`, `<div id="wk"><div class="card small">Ładowanie…</div></div>`);
+  const m = addDays(monday(new Date()), 7 * wkOff);
+  shell("Tydzień", `od ${m.getDate()} ${GEN[m.getMonth()]}`, `<div class="chips"><button class="chip ${wkOff ? "" : "on"}" data-wo="0">Ten tydzień</button><button class="chip ${wkOff ? "on" : ""}" data-wo="1">Następny</button></div><div id="wk"><div class="card small">Ładowanie…</div></div>`);
+  app$.querySelectorAll("[data-wo]").forEach((b) => (b.onclick = () => { wkOff = +b.dataset.wo; render(); }));
   const ids = [...Array(7)].map((_, i) => iso(addDays(m, i)));
   Promise.all([
     Promise.all(ids.map((id) => F.getDoc(H("days", id)).then((x) => x.data() || null).catch(() => null))),
@@ -291,27 +300,87 @@ function viewTydzien() {
     F.getDocs(F.query(F.collection(db, "users", user.uid, "log"), F.where(F.documentId(), ">=", ids[0]))).catch(() => null),
     F.getDoc(F.doc(db, "users", user.uid, "strength", "state")).catch(() => null),
     F.getDocs(F.query(F.collection(db, "users", user.uid, "weights"), F.where(F.documentId(), ">=", ids[0]))).catch(() => null),
-  ]).then(([days, sw, lg, st, ws]) => {
+    F.getDoc(H("plans", "julka")).catch(() => null),
+  ]).then(([days, sw, lg, st, ws, pj]) => {
+    const jp = pj?.data() || {};
+    const shifts = jp.shifts?.length ? jp.shifts : DEFAULT_SHIFTS;
+    let open = null, pend = {}, cyc = null, cycPend = null;
     const swm = Object.fromEntries((sw?.docs || []).map((x) => [x.id, x.data()]));
     const lgm = Object.fromEntries((lg?.docs || []).map((x) => [x.id, x.data()]));
     const wsm = Object.fromEntries((ws?.docs || []).map((x) => [x.id, x.data().kg]));
     const tr = new Set(st?.data()?.dates || []);
     const today = iso(new Date());
+    const shName = (key) => shifts.find((x) => x.key === key)?.name || SHIFT_TXT[shiftKind(key)];
+    // Zmiany czekające na apkę Janka (wchodzą przy jego synchronizacji, zwykle w kilka minut).
+    unsubs.push(F.onSnapshot(F.query(HC("edits"), F.where("status", "==", "new"), F.where("by", "==", myName)), (q) => {
+      pend = {}; cycPend = null;
+      q.docs.map((x) => x.data()).sort((a, b) => (a.at || 0) - (b.at || 0)).forEach((e) => { if (e.kind === "shift") pend[e.date] = e.key || ""; if (e.kind === "cycle") cycPend = e; });
+      draw();
+    }, () => {}));
+    const draw = () => {
     let plusDays = 0;
     const rows = ids.map((id, i) => {
-      const d = days[i], k = shiftKind(d?.julkaShift), p = plusOf(d, swm[id], lgm[id]), n = plusCount(p);
+      const d = days[i], cur = id in pend ? pend[id] || null : d ? d.julkaShift : jp.days?.[id] ?? null, k = shiftKind(cur), p = plusOf(d, swm[id], lgm[id]), n = plusCount(p);
       const kcal = (d?.julka?.meals || []).reduce((a, x) => a + (x.kcal || 0), 0);
       if (id <= today && n >= 3) plusDays++;
       const dd = new Date(id + "T12:00:00");
       return `<div class="row ${id === today ? "today" : ""}"><div style="width:44px"><b>${DAYS[dd.getDay()]}</b><div class="small">${dd.getDate()}.${String(dd.getMonth() + 1).padStart(2, "0")}</div></div>
-        <div class="grow"><span class="tag" style="margin:0">${SHIFT_TXT[k]}</span>${tr.has(id) ? ` <span class="tag">siła ✓</span>` : ""}${wsm[id] ? ` <span class="tag">${fmt1(wsm[id])} kg</span>` : ""}
-          <div class="small" style="margin-top:4px">${kcal ? `plan ≈ ${Math.round(kcal)} kcal` : "brak planu"}</div></div>
-        ${id <= today ? `<div class="pdots">${PLUS.map(([key]) => `<i class="${p[key] ? "ok" : ""}"></i>`).join("")}</div>` : ""}</div>`;
+        <div class="grow"><button class="tag shbtn" data-open="${id}" style="margin:0">${esc(cur ? shName(cur) : SHIFT_TXT[k])}${id in pend ? " ⏳" : " ▾"}</button>${tr.has(id) ? ` <span class="tag">siła ✓</span>` : ""}${wsm[id] ? ` <span class="tag">${fmt1(wsm[id])} kg</span>` : ""}
+          <div class="small" style="margin-top:4px">${kcal ? `plan ≈ ${Math.round(kcal)} kcal` : id > today ? "plan pojawi się bliżej dnia" : "brak planu"}</div></div>
+        ${id <= today ? `<div class="pdots">${PLUS.map(([key]) => `<i class="${p[key] ? "ok" : ""}"></i>`).join("")}</div>` : ""}</div>
+        ${open === id && id >= iso(addDays(new Date(), -1)) ? `<div class="alts">${shifts.map((x) => `<button class="chip ${cur === x.key ? "on" : ""}" data-sh="${esc(x.key)}" data-d="${id}">${esc(x.name)}</button>`).join("")}<button class="chip" data-sh="" data-d="${id}">Wg grafiku</button></div>` : ""}`;
     }).join("");
     const past = ids.filter((x) => x <= today).length;
-    document.getElementById("wk").innerHTML = `<div class="card"><h2>Dni na plus · ${plusDays} z ${past}</h2><p class="small" style="margin:0">Dzień na plus = co najmniej 3 z 4: ${PLUS.map(([, t]) => t.toLowerCase()).join(", ")}.</p></div>
-      <div class="card">${rows}</div>`;
+    const cycle = cycPend ? cycPend.keys || [] : jp.cycle || [];
+    const cycTxt = cycle.length ? cycle.map((key) => esc(shName(key).split(" ")[0])).join(" · ") : "";
+    const builder = cyc ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><p class="small" style="margin:0 0 6px">Ułóż kolejne dni od wybranego dnia. Apka powtarza je w kółko i sama ustawia pory posiłków.</p>
+        <div class="small" style="margin-bottom:6px"><b>${cyc.keys.length ? cyc.keys.map((key, i) => `${i + 1}. ${esc(shName(key).split(" ")[0])}`).join("  ") : "(pusto)"}</b></div>
+        <div class="chips">${shifts.map((x) => `<button class="chip" data-cadd="${esc(x.key)}">+ ${esc(x.name.split(" ")[0])}</button>`).join("")}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px 16px">${typical() ? `<button class="link" id="cTyp">Typowy: 2 dni, 2 noce, 4 wolne</button>` : ""}${cyc.keys.length ? `<button class="link" id="cBack">Cofnij ostatni</button>` : ""}</div>
+        <p class="small" style="margin:8px 0 4px">Pierwszy dzień grafiku:</p><div class="chips">${ids.map((id) => { const dd = new Date(id + "T12:00:00"); return `<button class="chip ${cyc.start === id ? "on" : ""}" data-cst="${id}">${DAYS[dd.getDay()]} ${dd.getDate()}</button>`; }).join("")}</div>
+        <div class="two"><button class="btn" id="cSave" ${cyc.keys.length ? "" : "disabled"}>Zapisz grafik</button><button class="btn ghost" id="cCancel">Anuluj</button></div></div>` : "";
+    document.getElementById("wk").innerHTML = `${past ? `<div class="card"><h2>Dni na plus · ${plusDays} z ${past}</h2><p class="small" style="margin:0">Dzień na plus = co najmniej 3 z 4: ${PLUS.map(([, t]) => t.toLowerCase()).join(", ")}.</p></div>` : ""}
+      <div class="card">${rows}<p class="small" style="margin:10px 0 0">Stuknij zmianę, żeby ją przestawić na ten dzień. ⏳ = czeka na apkę Janka.</p></div>
+      <div class="card"><h2>Mój grafik</h2>${cycTxt ? `<p style="margin:0">${cycTxt}</p><p class="small" style="margin:4px 0 0">W kółko${jp.cycleStart && !cycPend ? ` od ${new Date(jp.cycleStart + "T12:00:00").getDate()} ${GEN[new Date(jp.cycleStart + "T12:00:00").getMonth()]}` : ""}.${cycPend ? " ⏳ czeka na apkę Janka." : ""}</p>` : `<p class="small" style="margin:0">Bez stałego grafiku: zmianę ustawiasz na każdy dzień osobno.</p>`}
+        ${cyc ? builder : `<div class="two"><button class="btn ghost" id="cEdit">${cycle.length ? "Zmień grafik" : "Ułóż grafik"}</button>${cycle.length ? `<button class="btn ghost" id="cDel">Bez grafiku</button>` : ""}</div>`}</div>`;
+    const ask = (o) => F.addDoc(HC("edits"), { ...o, by: myName, at: Date.now(), status: "new" });
+    document.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => { open = open === b.dataset.open ? null : b.dataset.open; draw(); }));
+    document.querySelectorAll("[data-sh]").forEach((b) => (b.onclick = async () => {
+      const date = b.dataset.d, key = b.dataset.sh;
+      pend[date] = key; open = null; draw();
+      await ask({ kind: "shift", date, key });
+    }));
+    const on = (id, f) => { const e = document.getElementById(id); if (e) e.onclick = f; };
+    on("cEdit", () => { cyc = { keys: [...cycle], start: today }; draw(); });
+    on("cDel", async () => { await ask({ kind: "cycle", keys: [], start: today }); });
+    on("cCancel", () => { cyc = null; draw(); });
+    on("cBack", () => { cyc.keys.pop(); draw(); });
+    on("cTyp", () => { const t = typical(); cyc.keys = [t.d, t.d, t.n, t.n, t.w, t.w, t.w, t.w]; draw(); });
+    on("cSave", async () => { const c = cyc; cyc = null; await ask({ kind: "cycle", keys: c.keys, start: c.start }); });
+    document.querySelectorAll("[data-cadd]").forEach((b) => (b.onclick = () => { if (cyc.keys.length < 14) cyc.keys.push(b.dataset.cadd); draw(); }));
+    document.querySelectorAll("[data-cst]").forEach((b) => (b.onclick = () => { cyc.start = b.dataset.cst; draw(); }));
+    };
+    const typical = () => { const f = (re) => shifts.find((x) => re.test(x.key))?.key; const t = { d: f(/dzien|dzień/i), n: f(/noc/i), w: f(/woln/i) }; return t.d && t.n && t.w ? t : null; };
+    draw();
   }).catch(onErr);
+}
+
+// ---------- „po co”: jej własne zdanie, widać je co dzień nad posiłkami (tylko u niej) ----------
+function whyLine(el) {
+  F.getDoc(F.doc(db, "users", user.uid, "settings", "main")).then((s) => {
+    const w = s.data()?.why;
+    el.innerHTML = w ? `<p class="why">„${esc(w)}”</p>` : "";
+  }).catch(() => {});
+}
+function whyCard() {
+  const el = document.getElementById("whySet"); if (!el) return;
+  const ref = F.doc(db, "users", user.uid, "settings", "main");
+  F.getDoc(ref).then((s) => {
+    const w = s.data()?.why || "";
+    el.innerHTML = `<div class="card"><h2>Moje „po co”</h2><p class="small" style="margin:0 0 8px">Jedno zdanie, dla kogo albo po co to robisz. Pokaże się co dzień na górze Dziś. Widzisz je tylko Ty.</p>
+      <input id="whyIn" type="text" maxlength="100" placeholder="np. żeby latem wejść w tę sukienkę" value="${esc(w)}"><button class="btn ghost" id="whyB">Zapisz</button></div>`;
+    document.getElementById("whyB").onclick = async () => { await F.setDoc(ref, { why: document.getElementById("whyIn").value.trim().slice(0, 100) }, { merge: true }); whyCard(); };
+  }).catch(() => {});
 }
 
 // ---------- pas (prywatnie): raz w tygodniu, rano ----------
@@ -369,10 +438,11 @@ function viewDzis() {
   const today = new Date();
   const d = addDays(today, dayIdx), id = iso(d);
   const chips = [...Array(7)].map((_, i) => `<button class="chip ${i === dayIdx ? "on" : ""}" data-i="${i}">${dayLabel(addDays(today, i), i)}</button>`).join("");
-  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
+  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="why"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
   if (dayIdx === 0) silaCard(document.getElementById("sila"), today);
   if (dayIdx === 0) meetCard(document.getElementById("meet"));
   if (dayIdx === 0) weighCard(document.getElementById("weigh"), today);
+  if (dayIdx === 0) whyLine(document.getElementById("why"));
   let radarOn = false;
   app$.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { dayIdx = +b.dataset.i; render(); }));
   // Wspólny progres: zamiana posiłku (swojego albo Janka, gdy pozwoli) idzie prośbą do apki Janka, która ją wprowadza.
@@ -500,7 +570,7 @@ function viewPostepy() {
   if (seg === "jas") {
     shell("Progres", "", `${segs}<div id="janek"><div class="card small">Ładowanie…</div></div><div id="plan"></div><div id="edits"></div>`);
   } else {
-    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="waist"></div><div id="silaHist"></div><div id="sweetHist"></div><div id="silaSet"></div><div id="shareSet"></div>`);
+    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="waist"></div><div id="silaHist"></div><div id="sweetHist"></div><div id="whySet"></div><div id="silaSet"></div><div id="shareSet"></div>`);
   }
   app$.querySelectorAll("[data-seg]").forEach((b) => (b.onclick = () => { seg = b.dataset.seg; localStorage.setItem("seg", seg); render(); }));
   if (seg === "jas") return viewJas();
@@ -570,7 +640,7 @@ function histCards() {
 }
 
 function viewJa() {
-  histCards(); waistCard();
+  histCards(); waistCard(); whyCard();
   applyJanekEdits().then((l) => { const el = document.getElementById("fromJ"); if (el && l.length) el.innerHTML = `<div class="card"><h2>Janek zmienił</h2>${l.map((t) => `<p class="small" style="margin:4px 0">${esc(t)}</p>`).join("")}</div>`; }).catch(() => {});
   const settings = F.doc(db, "users", user.uid, "settings", "main");
   let share = false, ws = [];
