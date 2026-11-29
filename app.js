@@ -390,8 +390,9 @@ function viewTydzien() {
 }
 
 // ---------- Co nowego (jak w apce Janka): raz po każdej większej zmianie strony ----------
-const NEWS_V = 21;
+const NEWS_V = 24;
 const NEWS = [
+  "Wyzwanie miesiąca: jedno, z tego, co ostatnio szło najsłabiej. Za zrobione odznaka w Progresie.",
   "Przed zmianą karta „Do torby” z posiłkami na pracę, a przy każdym posiłku jego godzina.",
   "Tydzień: sama ustawiasz swoje zmiany (stuknij zmianę przy dniu) albo cały grafik w kółko. Plan posiłków i pory przestawiają się same.",
   "Posiłek po stuknięciu pokazuje skład w gramach, przepis i jak go zabrać do pracy.",
@@ -544,6 +545,58 @@ async function weekLetter(el) {
     ${next.length ? `<p class="small" style="margin:10px 0 4px">Na następny tydzień jedna rzecz:</p><p style="margin:0">${esc(next[0])}</p>` : ""}</div>`;
 }
 
+// ---------- wyzwanie miesiąca (jak w apce Janka): jedno, z tego, co szło najsłabiej w 30 dniach ----------
+const plf = (n, one, few, many) => (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many);
+const CH = {
+  sila: { badge: "Silny miesiąc", title: (n) => `${n} ${plf(n, "trening", "treningi", "treningów")} siły`, count: (x, inR) => x.dates.filter(inR).length },
+  sweet: { badge: "Słodki spokój", title: (n) => `${n} ${plf(n, "wieczór", "wieczory", "wieczorów")} bez słodyczy`, count: (x, inR) => Object.entries(x.swm).filter(([d, v]) => v && inR(d)).length },
+  sleep: { badge: "Wyspany miesiąc", title: (n) => `${n} ${plf(n, "noc", "noce", "nocy")} po 7 h snu`, count: (x, inR) => Object.entries(x.lgm).filter(([d, v]) => inR(d) && (v.sleep || 0) >= 7).length },
+  water: { badge: "Nawodniona", title: (n) => `${n} ${plf(n, "dzień", "dni", "dni")} z pełną wodą`, count: (x, inR) => Object.entries(x.lgm).filter(([d, v]) => inR(d) && (v.water || 0) >= WATER_GOAL).length },
+};
+const ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+const monthDays = (y, m) => new Date(y, m + 1, 0).getDate();
+function chChoose(x, strengthOn, now) {
+  const t30 = iso(addDays(now, -30)), inR = (d) => d >= t30 && d < iso(now);
+  // Wybór w środku miesiąca: cel na dni, które zostały (z dzisiejszym).
+  const days = monthDays(now.getFullYear(), now.getMonth()) - now.getDate() + 1;
+  const opts = [];
+  if (strengthOn) opts.push(["sila", Math.max(1, Math.round(SILA_WEEK * days / 7 * 0.8)), CH.sila.count(x, inR) / (SILA_WEEK * 30 / 7 * 0.8)]);
+  if (Object.keys(x.swm).length) opts.push(["sweet", Math.max(1, Math.round(days * 0.6)), CH.sweet.count(x, inR) / (30 * 0.6)]);
+  opts.push(["sleep", Math.max(1, Math.round(days * 0.6)), CH.sleep.count(x, inR) / (30 * 0.6)]);
+  opts.push(["water", Math.max(1, Math.round(days * 0.6)), CH.water.count(x, inR) / (30 * 0.6)]);
+  const [type, target] = opts.sort((a, b) => a[2] - b[2])[0];
+  return { type, target };
+}
+// Zwraca {month, type, target, done} na ten miesiąc; ocenia poprzedni (odznaka) przy pierwszym wejściu w nowym miesiącu.
+async function chState(x) {
+  const ref = F.doc(db, "users", user.uid, "settings", "main");
+  const cfg = (await F.getDoc(ref).catch(() => null))?.data() || {};
+  if (cfg.challengeOff) return null;
+  const now = new Date(), m = ym(now);
+  let ch = cfg.challenge;
+  const upd = {};
+  if (ch && ch.month !== m && !(cfg.badges || {})[ch.month]) {
+    const [y, mo] = ch.month.split("-").map(Number), from = `${ch.month}-01`, to = `${ch.month}-${String(monthDays(y, mo - 1)).padStart(2, "0")}`;
+    const done = CH[ch.type]?.count(x, (d) => d >= from && d <= to) || 0;
+    upd.badges = { [ch.month]: done >= ch.target ? CH[ch.type].badge : "" };
+  }
+  if (!ch || ch.month !== m) { ch = { month: m, ...chChoose(x, !!cfg.strength, now) }; upd.challenge = ch; }
+  if (Object.keys(upd).length) await F.setDoc(ref, upd, { merge: true }).catch(() => {});
+  const from = `${m}-01`;
+  return { ...ch, done: CH[ch.type].count(x, (d) => d >= from && d <= iso(now)), badges: { ...(cfg.badges || {}), ...(upd.badges || {}) } };
+}
+function chCard(el, c) {
+  if (!c) return (el.innerHTML = "");
+  const f = Math.min(1, c.done / c.target), now = new Date(), left = monthDays(now.getFullYear(), now.getMonth()) - now.getDate();
+  el.innerHTML = `<div class="card"><h2>Wyzwanie miesiąca</h2><div style="font-size:18px;margin-bottom:6px">${esc(CH[c.type].title(c.target))}</div>
+    <div class="bar"><i style="width:${Math.round(f * 100)}%;background:var(--diet)"></i></div>
+    <p class="small" style="margin:4px 0 0">${c.done >= c.target ? `Zrobione ✓ Odznaka „${esc(CH[c.type].badge)}” jest Twoja.` : `${c.done} z ${c.target}, zostało ${left} ${left === 1 ? "dzień" : "dni"}. Wybrane z tego, co ostatnio szło najsłabiej.`}</p></div>`;
+}
+function badgesLine(c) {
+  const b = Object.entries(c?.badges || {}).filter(([, v]) => v).sort();
+  return b.length ? `<div class="card"><h2>Odznaki · ${b.length}</h2>${b.map(([m, v]) => `<div class="row"><div class="grow">🏅 ${esc(v)}</div><div class="kcal">${MON[+m.slice(5) - 1]} ${m.slice(0, 4)}</div></div>`).join("")}</div>` : "";
+}
+
 // Na Dziś: świeży kamień (do 3 dni) jako gratulacje.
 function freshMile(el) {
   F.getDoc(F.doc(db, "users", user.uid, "settings", "main")).then((s) => {
@@ -608,12 +661,13 @@ function viewDzis() {
   const today = new Date();
   const d = addDays(today, dayIdx), id = iso(d);
   const chips = [...Array(7)].map((_, i) => `<button class="chip ${i === dayIdx ? "on" : ""}" data-i="${i}">${dayLabel(addDays(today, i), i)}</button>`).join("");
-  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="news"></div><div id="why"></div><div id="mile"></div><div id="letter"></div><div id="sum"></div><div id="bag"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
+  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="news"></div><div id="why"></div><div id="mile"></div><div id="letter"></div><div id="chal"></div><div id="sum"></div><div id="bag"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
   if (dayIdx === 0) silaCard(document.getElementById("sila"), today);
   if (dayIdx === 0) meetCard(document.getElementById("meet"));
   if (dayIdx === 0) weighCard(document.getElementById("weigh"), today);
   if (dayIdx === 0) whyLine(document.getElementById("why"));
   if (dayIdx === 0) newsCard(document.getElementById("news"));
+  if (dayIdx === 0) stats().then(chState).then((c) => { const e = document.getElementById("chal"); if (e) chCard(e, c); }).catch((e) => console.warn("chal", e?.message));
   if (dayIdx === 0) weekLetter(document.getElementById("letter")).catch((e) => console.warn("letter", e?.message));
   if (dayIdx === 0) { freshMile(document.getElementById("mile")); if (!sessionStorage.getItem("milesChk")) { try { sessionStorage.setItem("milesChk", "1"); } catch {} stats().then(milesUpdate).then(() => freshMile(document.getElementById("mile") || document.createElement("i"))).catch(() => {}); } }
   let radarOn = false;
@@ -761,7 +815,7 @@ function viewPostepy() {
   if (seg === "jas") {
     shell("Progres", "", `${segs}<div id="janek"><div class="card small">Ładowanie…</div></div><div id="plan"></div><div id="edits"></div>`);
   } else {
-    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="waist"></div><div id="silaHist"></div><div id="sweetHist"></div><div id="miles"></div><div id="month"></div><div id="whySet"></div><div id="silaSet"></div><div id="shareSet"></div>`);
+    shell("Progres", "", `${segs}<div id="fromJ"></div><div id="mine"></div><div id="waist"></div><div id="silaHist"></div><div id="sweetHist"></div><div id="miles"></div><div id="badges"></div><div id="month"></div><div id="whySet"></div><div id="silaSet"></div><div id="shareSet"></div>`);
   }
   app$.querySelectorAll("[data-seg]").forEach((b) => (b.onclick = () => { seg = b.dataset.seg; localStorage.setItem("seg", seg); render(); }));
   if (seg === "jas") return viewJas();
@@ -847,7 +901,7 @@ function histCards() {
 
 function viewJa() {
   histCards(); waistCard(); whyCard();
-  stats().then(async (x) => { const got = await milesUpdate(x); const a = document.getElementById("miles"), b = document.getElementById("month"); if (a) milesCard(a, x, got); if (b) monthCard(b, x); }).catch((e) => console.warn("stats", e?.message));
+  stats().then(async (x) => { const got = await milesUpdate(x); const a = document.getElementById("miles"), b = document.getElementById("month"); if (a) milesCard(a, x, got); if (b) monthCard(b, x); const c = await chState(x).catch(() => null); const e = document.getElementById("badges"); if (e) e.innerHTML = badgesLine(c); }).catch((e) => console.warn("stats", e?.message));
   applyJanekEdits().then((l) => { const el = document.getElementById("fromJ"); if (el && l.length) el.innerHTML = `<div class="card"><h2>Janek zmienił</h2>${l.map((t) => `<p class="small" style="margin:4px 0">${esc(t)}</p>`).join("")}</div>`; }).catch(() => {});
   const settings = F.doc(db, "users", user.uid, "settings", "main");
   let share = false, ws = [], goal = null;
