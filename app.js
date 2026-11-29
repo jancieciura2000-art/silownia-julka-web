@@ -39,51 +39,37 @@ const clearSubs = () => { unsubs.forEach((u) => u()); unsubs = []; };
 const H = (...p) => F.doc(db, "households", home, ...p);
 const HC = (...p) => F.collection(db, "households", home, ...p);
 
-// ---------- logowanie ----------
-// Dwa wyraźne tryby: „Mam konto” i „Nowe konto”, w formularzu (Enter działa, iOS podpowiada hasło).
-function loginView(msg = "", mode = localStorage.getItem("authMode") || "signup", email = "") {
+// ---------- logowanie: tylko hasło od Janka ----------
+// Janek ustawia hasło w swojej apce (Ustawienia → Wspólny dom → Hasło dla Julki). Z hasła liczymy ukryty e-mail
+// konta (SHA-256), więc Julka nie wpisuje e-maila ani kodu. Firebase pamięta logowanie na stałe.
+async function julkaEmail(pw) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("silownia-julka:" + pw));
+  return "julka-" + [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 24) + "@dom.silownia.app";
+}
+function loginView(msg = "") {
   nav$.classList.add("hidden");
-  localStorage.setItem("authMode", mode);
-  const up = mode === "signup";
   app$.innerHTML = `
     <h1>Nasz dom</h1><p class="sub">Posiłki, zakupy i postępy, wspólne z Jankiem.</p>
-    <div class="chips"><button class="chip ${up ? "on" : ""}" data-m="signup">Nowe konto</button><button class="chip ${up ? "" : "on"}" data-m="login">Mam konto</button></div>
     <form class="card" id="f" novalidate>
-      <p class="small" style="margin:0 0 10px">${up ? "Krok 1 z 2: załóż swoje konto (e-mail i hasło). Potem połączysz się z Jankiem kodem domu." : "Zaloguj się e-mailem i hasłem, które podałaś przy zakładaniu konta."}</p>
-      <input id="em" type="email" placeholder="E-mail" autocomplete="username" autocapitalize="none" value="${esc(email)}">
-      <input id="pw" type="password" placeholder="${up ? "Nowe hasło (min. 6 znaków)" : "Hasło"}" autocomplete="${up ? "new-password" : "current-password"}">
-      ${up ? `<input id="pw2" type="password" placeholder="Powtórz hasło" autocomplete="new-password">` : ""}
+      <input id="pw" type="password" placeholder="Hasło od Janka" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
       <div class="err" id="err">${esc(msg)}</div>
-      <button class="btn" id="go" type="submit">${up ? "Załóż konto" : "Zaloguj"}</button>
-      ${up ? "" : `<button class="link" id="reset" type="button">Nie pamiętam hasła</button>`}
+      <button class="btn" id="go" type="submit">Wejdź</button>
+      <p class="small" style="margin:12px 0 0">Hasło ustawia Janek w swojej apce: Ustawienia → Wspólny dom → Hasło dla Julki. Wpisujesz je tylko raz.</p>
     </form>`;
-  const em = () => document.getElementById("em").value.trim(), pw = () => document.getElementById("pw").value;
-  const errEl = () => document.getElementById("err");
-  app$.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => loginView("", b.dataset.m, em())));
   document.getElementById("f").onsubmit = async (ev) => {
     ev.preventDefault();
-    const go = document.getElementById("go");
-    if (!em()) return (errEl().textContent = "Wpisz e-mail.");
-    if (up && pw().length < 6) return (errEl().textContent = "Hasło musi mieć co najmniej 6 znaków.");
-    if (up && pw() !== document.getElementById("pw2").value) return (errEl().textContent = "Hasła się różnią.");
-    go.disabled = true; go.textContent = up ? "Zakładam…" : "Loguję…"; errEl().textContent = "";
-    try {
-      if (up) await A.createUserWithEmailAndPassword(auth, em(), pw());
-      else await A.signInWithEmailAndPassword(auth, em(), pw());
-    } catch (e) {
-      // Konto już jest: przełączamy na logowanie z tym samym e-mailem.
-      if ((e?.code || "").includes("email-already-in-use")) return loginView("To konto już istnieje. Zaloguj się hasłem.", "login", em());
-      go.disabled = false; go.textContent = up ? "Załóż konto" : "Zaloguj"; errEl().textContent = authErr(e);
-    }
+    const pw = document.getElementById("pw").value, go = document.getElementById("go"), err = document.getElementById("err");
+    if (!pw) return (err.textContent = "Wpisz hasło.");
+    go.disabled = true; go.textContent = "Sprawdzam…"; err.textContent = "";
+    try { await A.signInWithEmailAndPassword(auth, await julkaEmail(pw), pw); }
+    catch (e) { go.disabled = false; go.textContent = "Wejdź"; err.textContent = authErr(e); }
   };
-  const r = document.getElementById("reset");
-  if (r) r.onclick = () => { if (!em()) return (errEl().textContent = "Wpisz e-mail, wyślę link do zmiany hasła."); A.sendPasswordResetEmail(auth, em()).then(() => (errEl().textContent = "Wysłane: sprawdź pocztę (też spam).")).catch((e) => (errEl().textContent = authErr(e))); };
 }
 function authErr(e) {
   const c = e?.code || "";
   if (c.includes("invalid-email") || c.includes("missing-email")) return "Zły adres e-mail.";
   if (c.includes("weak-password")) return "Hasło musi mieć co najmniej 6 znaków.";
-  if (c.includes("invalid-credential") || c.includes("wrong-password") || c.includes("user-not-found")) return "Zły e-mail albo hasło. Nie masz jeszcze konta? Wybierz „Nowe konto”.";
+  if (c.includes("invalid-credential") || c.includes("wrong-password") || c.includes("user-not-found") || c.includes("invalid-email")) return "Złe hasło. Sprawdź u Janka (Ustawienia → Wspólny dom → Hasło dla Julki).";
   if (c.includes("too-many-requests")) return "Za dużo prób. Odczekaj chwilę albo zmień hasło linkiem.";
   if (c.includes("network")) return "Brak internetu.";
   return "Nie wyszło: " + (e?.message || c);
@@ -101,34 +87,9 @@ async function loadHome() {
 }
 function joinView(msg = "") {
   nav$.classList.add("hidden");
-  app$.innerHTML = `
-    <h1>Połącz się z Jankiem</h1><p class="sub">Krok 2 z 2: kod domu z apki Janka.</p>
-    <form class="card" id="f" novalidate>
-      <p class="small" style="margin:0 0 10px">Janek: Siłownia na Androidzie → Ustawienia → <b>Wspólny dom z Julką</b>. Tam jest kod (8 znaków, np. K7MQ2XPA). Przepisz go tutaj.</p>
-      <input id="code" type="text" placeholder="Kod domu" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false">
-      <input id="nm" type="text" placeholder="Twoje imię" value="Julka">
-      <div class="err" id="err">${esc(msg)}</div>
-      <button class="btn" id="join" type="submit">Dołącz do domu</button>
-      <p class="small" style="margin:12px 0 0">Nie ma kodu? Janek najpierw tworzy dom w swojej apce („Utwórz wspólny dom”). Jesteś Jankiem? Zaloguj się tym samym e-mailem co w apce na Androidzie, a dom włączy się sam.</p>
-      <button class="link" id="out" type="button">Wyloguj (${esc(user?.email || "")})</button>
-    </form>`;
+  app$.innerHTML = `<h1>Nasz dom</h1><div class="card"><p>To hasło już nie działa. Janek mógł je zmienić: poproś go o nowe.</p>
+    <button class="btn" id="out">Wpisz inne hasło</button></div>`;
   document.getElementById("out").onclick = () => A.signOut(auth);
-  document.getElementById("f").onsubmit = async (ev) => {
-    ev.preventDefault();
-    const code = document.getElementById("code").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-    const name = document.getElementById("nm").value.trim() || "Julka";
-    if (code.length < 6) return (document.getElementById("err").textContent = "Kod ma 8 znaków, przepisz go z apki Janka.");
-    const b = document.getElementById("join"); b.disabled = true; b.textContent = "Łączę…";
-    try {
-      await F.updateDoc(F.doc(db, "households", code), { members: F.arrayUnion(user.uid) });
-      await F.setDoc(F.doc(db, "households", code), { names: { [user.uid]: name } }, { merge: true });
-      await F.setDoc(F.doc(db, "users", user.uid, "settings", "main"), { home: code, name }, { merge: true });
-      home = code; main();
-    } catch (e) {
-      b.disabled = false; b.textContent = "Dołącz do domu";
-      document.getElementById("err").textContent = e?.code === "not-found" || e?.code === "permission-denied" ? "Nie ma takiego kodu albo w domu są już dwie osoby. Sprawdź kod u Janka." : "Nie wyszło: " + (e?.message || e);
-    }
-  };
 }
 
 // ---------- siła Julki (R29): 4 ćwiczenia, 20 min, tylko w dni wolne i nigdy po nocce ----------
@@ -489,7 +450,7 @@ function viewJa() {
 
 function onErr(e) {
   console.warn(e);
-  if (e?.code === "permission-denied") { app$.insertAdjacentHTML("beforeend", `<div class="card err">Brak dostępu do domu. Wyloguj się i dołącz jeszcze raz.</div>`); }
+  if (e?.code === "permission-denied") { app$.insertAdjacentHTML("beforeend", `<div class="card err">Brak dostępu do domu. Janek mógł zmienić hasło: Progres → Wyloguj i wpisz nowe.</div>`); }
 }
 
 let myName = "Julka", editsUnsub = null;
@@ -499,7 +460,7 @@ function render() {
   nav$.classList.remove("hidden");
   nav$.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   ({ dzis: viewDzis, zakupy: viewZakupy, pakt: viewPakt, postepy: viewPostepy }[tab] || viewDzis)();
-  if (tab === "postepy") app$.insertAdjacentHTML("beforeend", `<button class="link" id="out">Wyloguj (${esc(user.email)})</button>`) || (document.getElementById("out").onclick = () => A.signOut(auth));
+  if (tab === "postepy") app$.insertAdjacentHTML("beforeend", `<button class="link" id="out">Wyloguj</button>`) || (document.getElementById("out").onclick = () => A.signOut(auth));
 }
 nav$.querySelectorAll("button").forEach((b) => (b.onclick = () => { tab = b.dataset.tab; render(); }));
 
