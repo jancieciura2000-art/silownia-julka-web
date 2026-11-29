@@ -484,6 +484,37 @@ function monthCard(el, x) {
   ].filter(Boolean);
   el.innerHTML = lines.length ? `<div class="card"><h2>${MON[t.getMonth()][0].toUpperCase() + MON[t.getMonth()].slice(1)} w liczbach</h2>${lines.map((l) => `<div class="row"><div class="grow">${l}</div></div>`).join("")}</div>` : "";
 }
+// ---------- list na koniec tygodnia (jak niedzielny raport Janka, w jej wersji, bez AI) ----------
+// W niedzielę od 12:00 i w poniedziałek do 12:00: podsumowanie tygodnia i jedna rzecz na następny.
+async function weekLetter(el) {
+  const now = new Date(), dow = now.getDay(), h = now.getHours();
+  if (!((dow === 0 && h >= 12) || (dow === 1 && h < 12))) return (el.innerHTML = "");
+  const m = monday(dow === 1 ? addDays(now, -7) : now), m1 = iso(m), m7 = iso(addDays(m, 7));
+  const inW = (id) => id >= m1 && id < m7;
+  const x = await stats();
+  const days = await Promise.all([...Array(7)].map((_, i) => F.getDoc(H("days", iso(addDays(m, i)))).then((d) => d.data() || null).catch(() => null)));
+  const tr = x.dates.filter(inW).length;
+  const sw = Object.entries(x.swm).filter(([d]) => inW(d)), held = sw.filter(([, v]) => v).length;
+  const logs = Object.entries(x.lgm).filter(([d]) => inW(d)).map(([, v]) => v);
+  const sleeps = logs.map((l) => l.sleep).filter((v) => v != null), avgSleep = sleeps.length ? sleeps.reduce((a, b) => a + b, 0) / sleeps.length : null;
+  const meals = days.map((d) => { const ju = d?.julka?.meals || [], e = d?.julkaEaten || {}; return ju.length ? ju.filter((q) => e[q.slot]).length / ju.length : null; }).filter((v) => v != null);
+  const mealPct = meals.length ? Math.round((meals.reduce((a, b) => a + b, 0) / meals.length) * 100) : null;
+  const wk = x.wpts.filter((p) => inW(p.id)), prev = x.wpts.filter((p) => p.id >= iso(addDays(m, -7)) && p.id < m1);
+  const av = (a) => a.reduce((s2, p) => s2 + p.v, 0) / a.length;
+  const dW = wk.length >= 2 && prev.length >= 2 ? av(wk) - av(prev) : null;
+  const good = [], next = [];
+  if (tr >= SILA_WEEK) good.push(`Siła ${tr} razy, cały plan`); else if (tr) good.push(`Siła ${tr} z ${SILA_WEEK}`); else next.push("Jedna siła w pierwszy wolny dzień, choćby minimum 8 min.");
+  if (sw.length && held / sw.length >= 0.7) good.push(`${held} z ${sw.length} wieczorów bez słodyczy`); else if (sw.length) next.push("Na wieczór miej pod ręką jogurt albo owoc, zanim przyjdzie ochota.");
+  if (avgSleep != null && avgSleep >= 7) good.push(`Sen średnio ${fmt1(avgSleep)} h`); else if (avgSleep != null) next.push("Po nocce od razu spać w ciemności, kawa najpóźniej o 1:00.");
+  if (mealPct != null && mealPct >= 75) good.push(`Posiłki z planu w ${mealPct}%`); else if (mealPct != null) next.push("Drugie śniadanie zabieraj ze sobą na zmianę, to ono najczęściej wypada.");
+  const head = good.length >= 3 ? "Bardzo dobry tydzień." : good.length ? "Dobry tydzień, jest na czym budować." : "Trudniejszy tydzień. Zaczynamy od nowa, bez liczenia winy.";
+  el.innerHTML = `<div class="card"><h2>Twój tydzień · ${m.getDate()}–${addDays(m, 6).getDate()} ${GEN[addDays(m, 6).getMonth()]}</h2>
+    <p style="margin:0 0 8px"><b>${head}</b></p>
+    ${good.map((g) => `<div class="row"><div class="grow">✓ ${esc(g)}</div></div>`).join("")}
+    ${dW != null ? `<p class="small" style="margin:8px 0 0">Waga (średnia) ${sign(dW)} kg do poprzedniego tygodnia. Widzisz ją tylko Ty.</p>` : ""}
+    ${next.length ? `<p class="small" style="margin:10px 0 4px">Na następny tydzień jedna rzecz:</p><p style="margin:0">${esc(next[0])}</p>` : ""}</div>`;
+}
+
 // Na Dziś: świeży kamień (do 3 dni) jako gratulacje.
 function freshMile(el) {
   F.getDoc(F.doc(db, "users", user.uid, "settings", "main")).then((s) => {
@@ -548,11 +579,12 @@ function viewDzis() {
   const today = new Date();
   const d = addDays(today, dayIdx), id = iso(d);
   const chips = [...Array(7)].map((_, i) => `<button class="chip ${i === dayIdx ? "on" : ""}" data-i="${i}">${dayLabel(addDays(today, i), i)}</button>`).join("");
-  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="why"></div><div id="mile"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
+  shell(dayIdx === 0 ? "Dziś" : dayLabel(d, dayIdx), `${d.getDate()} ${GEN[d.getMonth()]}`, `<div class="chips">${chips}</div><div id="meet"></div><div id="why"></div><div id="mile"></div><div id="letter"></div><div id="sum"></div><div id="weigh"></div><div id="days"><div class="card small">Ładowanie…</div></div><div id="radar"></div><div id="sila"></div><div id="body"></div><div id="jdays"></div>`);
   if (dayIdx === 0) silaCard(document.getElementById("sila"), today);
   if (dayIdx === 0) meetCard(document.getElementById("meet"));
   if (dayIdx === 0) weighCard(document.getElementById("weigh"), today);
   if (dayIdx === 0) whyLine(document.getElementById("why"));
+  if (dayIdx === 0) weekLetter(document.getElementById("letter")).catch((e) => console.warn("letter", e?.message));
   if (dayIdx === 0) { freshMile(document.getElementById("mile")); if (!sessionStorage.getItem("milesChk")) { try { sessionStorage.setItem("milesChk", "1"); } catch {} stats().then(milesUpdate).then(() => freshMile(document.getElementById("mile") || document.createElement("i"))).catch(() => {}); } }
   let radarOn = false;
   app$.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { dayIdx = +b.dataset.i; render(); }));
