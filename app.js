@@ -965,20 +965,21 @@ function cookPill() {
   const t = cookTimer();
   if (!t || cookOv) { p?.remove(); return; }
   if (!p) { p = document.createElement("button"); p.id = "cookPill"; p.className = "chip on";
-    p.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:40;font-size:16px;padding:10px 16px";
+    p.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:40;font-size:16px;padding:10px 16px;max-width:calc(100vw - 32px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
     p.onclick = () => { const x = cookTimer(); if (x?.meal) cookOpen(x.meal, x.step || 0); else { localStorage.removeItem(COOK_KEY); cookPill(); } };
     document.body.appendChild(p); }
   p.textContent = cookLeft(t) ? `⏱ ${cookMmss(cookLeft(t))} · ${t.label}` : `⏱ Gotowe! ${t.label}`;
 }
 setInterval(() => {
   const t = cookTimer(); if (!t) { cookPill(); return; }
-  if (!cookLeft(t) && !t.rang) { localStorage.setItem(COOK_KEY, JSON.stringify({ ...t, rang: true })); try { navigator.vibrate?.([400, 200, 400]); } catch (e) {} cookOv?.redraw(); }
-  const el = cookOv?.querySelector("#ckT"); if (el) el.textContent = cookLeft(t) ? cookMmss(cookLeft(t)) : "Gotowe!";
+  if (!cookLeft(t) && !t.rang) { localStorage.setItem(COOK_KEY, JSON.stringify({ ...t, rang: true })); try { navigator.vibrate?.([400, 200, 400]); } catch (e) {} cookOv?.redraw?.(); }
+  const el = cookOv?.querySelector?.("#ckT"); if (el) el.textContent = cookLeft(t) ? cookMmss(cookLeft(t)) : "Gotowe!";
   cookPill();
 }, 1000);
 async function cookOpen(m, start = 0) {
   const steps = [...((m.items || []).length ? ["Składniki: " + m.items.map((i) => `${i.n} ${i.g} g`).join(", ") + "."] : []), ...cookSplit(m.recipe)];
-  if (!steps.length) return;
+  if (!steps.length || cookOv) return; // QA AADX1: drugie stuknięcie nie otwiera drugiej nakładki
+  cookOv = true;
   let i = Math.min(start, steps.length - 1), x0 = null, lock = null;
   try { lock = await navigator.wakeLock?.request("screen"); } catch (e) { lock = null; }
   const ov = document.createElement("div");
