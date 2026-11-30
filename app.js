@@ -466,8 +466,9 @@ function viewTydzien() {
 }
 
 // ---------- Co nowego (jak w apce Janka): raz po każdej większej zmianie strony ----------
-const NEWS_V = 30;
+const NEWS_V = 31;
 const NEWS = [
+  "Przepisy: „Gotuj krok po kroku”. Duże kroki, ekran nie gaśnie, a przy kroku z czasem (np. 25 min) jednym stuknięciem włączasz minutnik.",
   "W niedzielnym podsumowaniu „Tydzień w 10 sekund”: 5 plansz, które same lecą (stuknij, żeby zatrzymać), a na końcu zapis obrazka.",
   "Przy każdym ćwiczeniu siły „jak?”: ludzik kreską pokazuje ruch w 2 klatkach i 2 rzeczy, na które uważać. Stuknij rysunek, żeby zmienić klatkę.",
   "Przed treningiem siły widać, o której skończysz, i krótką rozgrzewkę.",
@@ -923,13 +924,74 @@ function viewKuchnia() {
     const draw = () => {
       el.innerHTML = all.length ? `<div class="card">${all.map(([k, e]) => `<div class="row" data-k="${k}" style="cursor:pointer"><div class="grow">${esc(e.m.name)}<div class="small">${[...e.who].join(" i ")} · ${e.when.join(", ")}${e.m.items?.length || e.m.recipe ? " · przepis ▾" : ""}</div></div><div class="kcal">≈ ${Math.round(e.m.kcal || 0)} kcal</div></div>
         ${kOpen === k ? `<div class="info">${(e.m.items || []).map((i) => `<div class="irow"><span>${esc(i.n)}</span><span>${i.m ? esc(i.m) + " · " : ""}${i.g} g</span></div>`).join("")}
-          ${e.m.carry ? `<p class="small" style="margin:8px 0 0">Do pracy: ${esc(e.m.carry)}</p>` : ""}${e.m.recipe ? `<p class="small" style="margin:8px 0 0;white-space:pre-line">${esc(e.m.recipe)}</p>` : ""}
+          ${e.m.carry ? `<p class="small" style="margin:8px 0 0">Do pracy: ${esc(e.m.carry)}</p>` : ""}${e.m.recipe ? `<p class="small" style="margin:8px 0 0;white-space:pre-line">${esc(e.m.recipe)}</p><button class="chip on" style="margin-top:8px" data-cook="${k}">Gotuj krok po kroku</button>` : ""}
           ${!(e.m.items?.length || e.m.recipe) ? `<p class="small" style="margin:0">Skład pojawi się po aktualizacji apki Janka.</p>` : ""}</div>` : ""}`).join("")}</div>
         <p class="small">Gramy są w Twojej porcji, gdy posiłek jest w Twoim planie.</p>` : `<div class="card small">Brak planu na najbliższe dni. Janek ustawia go w swojej apce.</div>`;
       el.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => { kOpen = kOpen === b.dataset.k ? null : b.dataset.k; draw(); }));
+      el.querySelectorAll("[data-cook]").forEach((b) => (b.onclick = () => { const e = map.get(b.dataset.cook); if (e) cookOpen(e.m); }));
     };
     draw();
   }).catch(onErr);
+}
+// ---------- Gotowanie krok po kroku (jak w apce Janka): duże kroki, ekran nie gaśnie, minutnik z „25 min” ----------
+// Podział lokalny, bez sieci: linie, a jedna długa linia na zdania; numer „1.” / „Krok 1:” znika.
+function cookSplit(t) {
+  const strip = (x) => x.replace(/^\s*(krok\s*\d+\s*[:.)-]?|\d+\s*[.)]|[-•*])\s*/i, "").trim();
+  let l = String(t || "").split(/\n+/).map(strip).filter(Boolean);
+  if (l.length === 1) l = l[0].split(/(?<=[.!?])\s+(?=\p{Lu})/u).map(strip).filter(Boolean);
+  // Bardzo krótkie (np. „Gotowe.”) dokleja do poprzedniego.
+  return l.reduce((a, x) => (a.length && x.length < 14 ? (a[a.length - 1] += " " + x, a) : (a.push(x), a)), []);
+}
+// Minuty w kroku: „25 min”, „10–12 minut” (bierze większą), „1 godzinę”, „1,5 h”.
+function cookMinutes(s) {
+  const m = String(s).match(/(\d+(?:[.,]\d+)?)(?:\s*[-–]\s*(\d+(?:[.,]\d+)?))?\s*(min\p{L}*|godz\p{L}*|h)(?!\p{L})/iu);
+  if (!m) return null;
+  const v = parseFloat((m[2] || m[1]).replace(",", "."));
+  const n = /^(godz|h)/i.test(m[3]) ? v * 60 : v;
+  return n > 0 && n <= 600 ? Math.round(n) : null;
+}
+const COOK_KEY = "cook_timer";
+let cookTick = null;
+async function cookOpen(m) {
+  const steps = [...((m.items || []).length ? ["Składniki: " + m.items.map((i) => `${i.n} ${i.g} g`).join(", ") + "."] : []), ...cookSplit(m.recipe)];
+  if (!steps.length) return;
+  let i = 0, x0 = null, lock = null;
+  try { lock = await navigator.wakeLock?.request("screen"); } catch (e) { lock = null; }
+  const ov = document.createElement("div");
+  ov.className = "recap"; document.body.appendChild(ov);
+  const relock = async () => { if (document.visibilityState === "visible" && ov.isConnected) try { lock = await navigator.wakeLock?.request("screen"); } catch (e) {} };
+  document.addEventListener("visibilitychange", relock);
+  const close = () => { clearInterval(cookTick); cookTick = null; document.removeEventListener("visibilitychange", relock); try { lock?.release(); } catch (e) {} ov.remove(); };
+  const timer = () => { try { return JSON.parse(localStorage.getItem(COOK_KEY) || "null"); } catch (e) { return null; } };
+  const left = (t) => Math.max(0, Math.round((t.end - Date.now()) / 1000));
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  function draw() {
+    const st = steps[i], min = cookMinutes(st), t = timer();
+    ov.innerHTML = `<div class="rbars">${steps.map((_, k) => `<i class="${k <= i ? "on" : ""}"></i>`).join("")}</div>
+      <div class="rtop"><span class="small">${esc(m.name)} · krok ${i + 1} z ${steps.length}</span><button class="link" id="ckX">Zamknij</button></div>
+      <div class="rslide" id="ckS"><div class="ctext">${esc(st)}</div>
+        ${t ? `<div class="ctime" id="ckT">${left(t) ? mmss(left(t)) : "Gotowe!"}</div><div class="small">${esc(t.label)}</div><button class="link" id="ckStop">${left(t) ? "Wyłącz minutnik" : "OK"}</button>`
+          : min ? `<button class="chip on ctimer" id="ckGo">Minutnik ${min} min</button>` : ""}</div>
+      <div class="cnav"><button class="btn ghost" id="ckP" ${i ? "" : "disabled"}>Wstecz</button><button class="btn" id="ckN">${i === steps.length - 1 ? "Koniec" : "Dalej"}</button></div>
+      <p class="small" style="text-align:center">${lock ? "Ekran nie zgaśnie, dopóki gotujesz." : "Przesuń palcem albo stuknij Dalej."}</p>`;
+    ov.querySelector("#ckX").onclick = close;
+    ov.querySelector("#ckP").onclick = () => { if (i) { i--; draw(); } };
+    ov.querySelector("#ckN").onclick = () => { if (i < steps.length - 1) { i++; draw(); } else close(); };
+    const go = ov.querySelector("#ckGo");
+    if (go) go.onclick = () => { localStorage.setItem(COOK_KEY, JSON.stringify({ end: Date.now() + min * 60000, label: `${m.name}: ${min} min`, rang: false })); draw(); };
+    const stop = ov.querySelector("#ckStop"); if (stop) stop.onclick = () => { localStorage.removeItem(COOK_KEY); draw(); };
+    const s2 = ov.querySelector("#ckS");
+    s2.ontouchstart = (e) => { x0 = e.touches[0].clientX; };
+    s2.ontouchend = (e) => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null;
+      if (Math.abs(dx) > 50) { i = Math.max(0, Math.min(steps.length - 1, i + (dx < 0 ? 1 : -1))); draw(); } };
+  }
+  clearInterval(cookTick);
+  cookTick = setInterval(() => {
+    const t = timer(), el = ov.querySelector("#ckT"); if (!t) return;
+    if (el) el.textContent = left(t) ? mmss(left(t)) : "Gotowe!";
+    if (!left(t) && !t.rang) { localStorage.setItem(COOK_KEY, JSON.stringify({ ...t, rang: true })); try { navigator.vibrate?.([400, 200, 400]); } catch (e) {} draw(); }
+  }, 1000);
+  draw();
 }
 const zSegs = () => `<div class="chips"><button class="chip ${zSeg === "lista" ? "on" : ""}" data-zs="lista">Lista zakupów</button><button class="chip ${zSeg === "kuchnia" ? "on" : ""}" data-zs="kuchnia">Przepisy</button></div>`;
 const bindSegs = () => app$.querySelectorAll("[data-zs]").forEach((b) => (b.onclick = () => { zSeg = b.dataset.zs; render(); }));
