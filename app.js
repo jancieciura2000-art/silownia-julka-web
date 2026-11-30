@@ -466,8 +466,9 @@ function viewTydzien() {
 }
 
 // ---------- Co nowego (jak w apce Janka): raz po każdej większej zmianie strony ----------
-const NEWS_V = 29;
+const NEWS_V = 30;
 const NEWS = [
+  "W niedzielnym podsumowaniu „Tydzień w 10 sekund”: 5 plansz, które same lecą (stuknij, żeby zatrzymać), a na końcu zapis obrazka.",
   "Przy każdym ćwiczeniu siły „jak?”: ludzik kreską pokazuje ruch w 2 klatkach i 2 rzeczy, na które uważać. Stuknij rysunek, żeby zmienić klatkę.",
   "Przed treningiem siły widać, o której skończysz, i krótką rozgrzewkę.",
   "Po treningu siły podsumowanie: który to trening, ile w tym tygodniu i co następnym razem idzie w górę.",
@@ -645,11 +646,71 @@ async function weekLetter(el) {
   if (avgSleep != null && avgSleep >= 7) good.push(`Sen średnio ${fmt1(avgSleep)} h`); else if (avgSleep != null) next.push("Po nocce od razu spać w ciemności, kawa najpóźniej o 1:00.");
   if (mealPct != null && mealPct >= 75) good.push(`Posiłki z planu w ${mealPct}%`); else if (mealPct != null) next.push("Drugie śniadanie zabieraj ze sobą na zmianę, to ono najczęściej wypada.");
   const head = good.length >= 3 ? "Bardzo dobry tydzień." : good.length ? "Dobry tydzień, jest na czym budować." : "Trudniejszy tydzień. Zaczynamy od nowa, bez liczenia winy.";
+  // Tydzień w 10 sekund (jak w apce Janka): 5 plansz z tych samych liczb, bez wagi.
+  const range = `${m.getDate()}–${addDays(m, 6).getDate()} ${GEN[addDays(m, 6).getMonth()]}`;
+  RECAP = { title: range, slides: [
+    { l: "SIŁA", b: `${tr} z ${SILA_WEEK}`, s: tr >= SILA_WEEK ? "Cały plan zrobiony." : tr ? "Każdy trening się liczy." : "Tydzień bez siły. Następny od nowa." },
+    { l: "WIECZORY BEZ SŁODYCZY", b: sw.length ? `${held} z ${sw.length}` : "–", s: sw.length ? (held / sw.length >= 0.7 ? "Ochota pod kontrolą." : "Radar pomoże wieczorem.") : "Brak wpisów w tym tygodniu." },
+    { l: "SEN", b: avgSleep != null ? `${fmt1(avgSleep)} h` : "–", s: avgSleep != null ? "średnio na dobę" : "Brak wpisów snu." },
+    { l: "POSIŁKI Z PLANU", b: mealPct != null ? `${mealPct}%` : "–", s: mealPct != null ? "zjedzonych z planu" : "Brak planu posiłków." },
+    { l: "NASTĘPNY TYDZIEŃ", b: "Jedna rzecz", s: next[0] || "Trzymaj to, co działało. Bez nowych postanowień." },
+  ] };
   el.innerHTML = `<div class="card"><h2>Twój tydzień · ${m.getDate()}–${addDays(m, 6).getDate()} ${GEN[addDays(m, 6).getMonth()]}</h2>
     <p style="margin:0 0 8px"><b>${head}</b></p>
     ${good.map((g) => `<div class="row"><div class="grow">✓ ${esc(g)}</div></div>`).join("")}
     ${dW != null ? `<p class="small" style="margin:8px 0 0">Waga (średnia) ${sign(dW)} kg do poprzedniego tygodnia. Widzisz ją tylko Ty.</p>` : ""}
-    ${next.length ? `<p class="small" style="margin:10px 0 4px">Na następny tydzień jedna rzecz:</p><p style="margin:0">${esc(next[0])}</p>` : ""}</div>`;
+    ${next.length ? `<p class="small" style="margin:10px 0 4px">Na następny tydzień jedna rzecz:</p><p style="margin:0">${esc(next[0])}</p>` : ""}
+    <button class="link" id="recapGo">Tydzień w 10 sekund</button></div>`;
+  document.getElementById("recapGo").onclick = () => recapOpen();
+}
+
+// ---------- Tydzień w 10 sekund: plansze same lecą co 2 s, stuknięcie pauzuje, przesunięcie przewija ----------
+let RECAP = null;
+function recapOpen(start = 0, autoplay = !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (!RECAP) return;
+  const sl = RECAP.slides;
+  let i = start, paused = !autoplay, timer = null, x0 = null;
+  const ov = document.createElement("div");
+  ov.className = "recap";
+  document.body.appendChild(ov);
+  const close = () => { clearTimeout(timer); ov.remove(); };
+  const tick = () => { clearTimeout(timer); if (!paused && i < sl.length - 1) timer = setTimeout(() => { i++; draw(); }, 2000); };
+  function draw() {
+    const c = sl[i];
+    ov.innerHTML = `<div class="rbars">${sl.map((_, k) => `<i class="${k <= i ? "on" : ""}"></i>`).join("")}</div>
+      <div class="rtop"><span class="small">TYDZIEŃ · ${esc(RECAP.title)}</span><button class="link" id="rcX">Zamknij</button></div>
+      <div class="rslide" id="rcS"><div class="rl">${esc(c.l)}</div><div class="rb">${esc(c.b)}</div><div class="rs">${esc(c.s)}</div></div>
+      <div class="rbot"><span class="small">${paused ? "Pauza. Stuknij, żeby puścić dalej." : "Stuknij, żeby zatrzymać."}</span>
+      ${i === sl.length - 1 ? `<button class="chip on" id="rcSave">Zapisz obrazek</button>` : `<button class="link" id="rcEnd">Na koniec</button>`}</div>`;
+    ov.querySelector("#rcX").onclick = close;
+    const s2 = ov.querySelector("#rcS");
+    s2.onclick = () => { paused = !paused; draw(); };
+    s2.ontouchstart = (e) => { x0 = e.touches[0].clientX; };
+    s2.ontouchend = (e) => {
+      if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null;
+      if (Math.abs(dx) > 50) { e.preventDefault(); i = Math.max(0, Math.min(sl.length - 1, i + (dx < 0 ? 1 : -1))); draw(); }
+    };
+    const end = ov.querySelector("#rcEnd"); if (end) end.onclick = () => { i = sl.length - 1; draw(); };
+    const sv = ov.querySelector("#rcSave"); if (sv) sv.onclick = () => recapSave().catch((e) => console.warn("recap", e?.message));
+    tick();
+  }
+  draw();
+}
+async function recapSave() {
+  const cv = document.createElement("canvas"); cv.width = 1080; cv.height = 1350;
+  const g = cv.getContext("2d");
+  g.fillStyle = "#0F1216"; g.fillRect(0, 0, 1080, 1350);
+  g.fillStyle = "#2CC4A6"; g.font = "600 40px system-ui, sans-serif"; g.fillText("TYDZIEŃ W 10 SEKUND", 90, 160);
+  g.fillStyle = "#EEF1F5"; g.font = "700 72px system-ui, sans-serif"; g.fillText(RECAP.title, 90, 260);
+  RECAP.slides.slice(0, 4).forEach((c, k) => {
+    const y = 420 + k * 190;
+    g.fillStyle = "#808A99"; g.font = "600 34px system-ui, sans-serif"; g.fillText(c.l, 90, y);
+    g.fillStyle = "#EEF1F5"; g.font = "700 80px system-ui, sans-serif"; g.fillText(c.b, 90, y + 90);
+  });
+  const blob = await new Promise((r) => cv.toBlob(r, "image/png"));
+  const file = new File([blob], "tydzien.png", { type: "image/png" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file], title: "Mój tydzień" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "tydzien.png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 // ---------- wyzwanie miesiąca (jak w apce Janka): jedno, z tego, co szło najsłabiej w 30 dniach ----------

@@ -21,6 +21,11 @@ h1{font-size:28px;margin:8px 0 4px;letter-spacing:-.02em}
 h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 8px;font-weight:600}
 .sub{color:var(--muted);font-size:14px;margin:0 0 16px}
 .card{background:var(--s1);border-radius:24px;padding:16px;margin:0 0 12px}
+.recap{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom))}
+.rbars{display:flex;gap:4px}.rbars i{flex:1;height:4px;border-radius:2px;background:var(--s3)}.rbars i.on{background:var(--diet)}
+.rtop,.rbot{display:flex;align-items:center;justify-content:space-between;gap:8px}.rbot .chip{flex:none}
+.rslide{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;user-select:none;-webkit-user-select:none}
+.rl{color:var(--diet);font-weight:600;letter-spacing:.18em;font-size:14px}.rb{font-size:56px;font-weight:800;margin:10px 0;font-variant-numeric:tabular-nums}.rs{color:var(--fg2);max-width:30ch}
 .row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
 .row:first-of-type{border-top:0}
 .grow{flex:1;min-width:0}
