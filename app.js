@@ -938,33 +938,55 @@ function viewKuchnia() {
 function cookSplit(t) {
   const strip = (x) => x.replace(/^\s*(krok\s*\d+\s*[:.)-]?|\d+\s*[.)]|[-•*])\s*/i, "").trim();
   let l = String(t || "").split(/\n+/).map(strip).filter(Boolean);
-  if (l.length === 1) l = l[0].split(/(?<=[.!?])\s+(?=\p{Lu})/u).map(strip).filter(Boolean);
+  // QA AADW1: bez lookbehind (iOS < 16.4 nie wczyta całego pliku).
+  if (l.length === 1) l = l[0].replace(/([.!?])\s+(?=\p{Lu})/gu, "$1\n").split("\n").map(strip).filter(Boolean);
   // Bardzo krótkie (np. „Gotowe.”) dokleja do poprzedniego.
   return l.reduce((a, x) => (a.length && x.length < 14 ? (a[a.length - 1] += " " + x, a) : (a.push(x), a)), []);
 }
-// Minuty w kroku: „25 min”, „10–12 minut” (bierze większą), „1 godzinę”, „1,5 h”.
+// Minuty w kroku: „25 min”, „10–12 minut” (większa), „1 godz. 15 min”, „pół godziny”, „kwadrans”; z kilku czasów ostatni (jak Android, QA AADW3).
 function cookMinutes(s) {
-  const m = String(s).match(/(\d+(?:[.,]\d+)?)(?:\s*[-–]\s*(\d+(?:[.,]\d+)?))?\s*(min\p{L}*|godz\p{L}*|h)(?!\p{L})/iu);
-  if (!m) return null;
-  const v = parseFloat((m[2] || m[1]).replace(",", "."));
-  const n = /^(godz|h)/i.test(m[3]) ? v * 60 : v;
+  const rx = /(\d+(?:[.,]\d+)?)\s*(?:godz\p{L}*|h)\.?\s*(?:i\s+)?(\d+)\s*min\p{L}*|(\d+(?:[.,]\d+)?)(?:\s*[-–]\s*(\d+(?:[.,]\d+)?))?\s*(min\p{L}*|godz\p{L}*|h)(?!\p{L})|(półtorej\s+godz\p{L}*|pół\s+godz\p{L}*|kwadrans\p{L}*)/giu;
+  const all = [...String(s).matchAll(rx)]; if (!all.length) return null;
+  const g = all[all.length - 1], d = (x) => parseFloat(String(x).replace(",", "."));
+  let n;
+  if (g[1]) n = d(g[1]) * 60 + d(g[2]);
+  else if (g[6]) { const w = g[6].toLowerCase(); n = w.startsWith("półtorej") ? 90 : w.startsWith("pół") ? 30 : 15; }
+  else { const v = d(g[4] || g[3]); n = /^(godz|h)/i.test(g[5]) ? v * 60 : v; }
   return n > 0 && n <= 600 ? Math.round(n) : null;
 }
 const COOK_KEY = "cook_timer";
-let cookTick = null;
-async function cookOpen(m) {
+let cookOv = null;
+// QA AADW2: minutnik żyje poza nakładką (pigułka na dole), a gotowanie wraca do zapisanego kroku.
+const cookTimer = () => { try { return JSON.parse(localStorage.getItem(COOK_KEY) || "null"); } catch (e) { return null; } };
+const cookLeft = (t) => Math.max(0, Math.round((t.end - Date.now()) / 1000));
+const cookMmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+function cookPill() {
+  let p = document.getElementById("cookPill");
+  const t = cookTimer();
+  if (!t || cookOv) { p?.remove(); return; }
+  if (!p) { p = document.createElement("button"); p.id = "cookPill"; p.className = "chip on";
+    p.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:40;font-size:16px;padding:10px 16px";
+    p.onclick = () => { const x = cookTimer(); if (x?.meal) cookOpen(x.meal, x.step || 0); else { localStorage.removeItem(COOK_KEY); cookPill(); } };
+    document.body.appendChild(p); }
+  p.textContent = cookLeft(t) ? `⏱ ${cookMmss(cookLeft(t))} · ${t.label}` : `⏱ Gotowe! ${t.label}`;
+}
+setInterval(() => {
+  const t = cookTimer(); if (!t) { cookPill(); return; }
+  if (!cookLeft(t) && !t.rang) { localStorage.setItem(COOK_KEY, JSON.stringify({ ...t, rang: true })); try { navigator.vibrate?.([400, 200, 400]); } catch (e) {} cookOv?.redraw(); }
+  const el = cookOv?.querySelector("#ckT"); if (el) el.textContent = cookLeft(t) ? cookMmss(cookLeft(t)) : "Gotowe!";
+  cookPill();
+}, 1000);
+async function cookOpen(m, start = 0) {
   const steps = [...((m.items || []).length ? ["Składniki: " + m.items.map((i) => `${i.n} ${i.g} g`).join(", ") + "."] : []), ...cookSplit(m.recipe)];
   if (!steps.length) return;
-  let i = 0, x0 = null, lock = null;
+  let i = Math.min(start, steps.length - 1), x0 = null, lock = null;
   try { lock = await navigator.wakeLock?.request("screen"); } catch (e) { lock = null; }
   const ov = document.createElement("div");
-  ov.className = "recap"; document.body.appendChild(ov);
+  ov.className = "recap"; document.body.appendChild(ov); cookOv = ov; ov.redraw = () => draw(); cookPill();
   const relock = async () => { if (document.visibilityState === "visible" && ov.isConnected) try { lock = await navigator.wakeLock?.request("screen"); } catch (e) {} };
   document.addEventListener("visibilitychange", relock);
-  const close = () => { clearInterval(cookTick); cookTick = null; document.removeEventListener("visibilitychange", relock); try { lock?.release(); } catch (e) {} ov.remove(); };
-  const timer = () => { try { return JSON.parse(localStorage.getItem(COOK_KEY) || "null"); } catch (e) { return null; } };
-  const left = (t) => Math.max(0, Math.round((t.end - Date.now()) / 1000));
-  const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const close = () => { cookOv = null; const t0 = cookTimer(); if (t0) localStorage.setItem(COOK_KEY, JSON.stringify({ ...t0, step: i })); cookPill(); document.removeEventListener("visibilitychange", relock); try { lock?.release(); } catch (e) {} ov.remove(); };
+  const timer = cookTimer, left = cookLeft, mmss = cookMmss;
   function draw() {
     const st = steps[i], min = cookMinutes(st), t = timer();
     ov.innerHTML = `<div class="rbars">${steps.map((_, k) => `<i class="${k <= i ? "on" : ""}"></i>`).join("")}</div>
@@ -973,24 +995,18 @@ async function cookOpen(m) {
         ${t ? `<div class="ctime" id="ckT">${left(t) ? mmss(left(t)) : "Gotowe!"}</div><div class="small">${esc(t.label)}</div><button class="link" id="ckStop">${left(t) ? "Wyłącz minutnik" : "OK"}</button>`
           : min ? `<button class="chip on ctimer" id="ckGo">Minutnik ${min} min</button>` : ""}</div>
       <div class="cnav"><button class="btn ghost" id="ckP" ${i ? "" : "disabled"}>Wstecz</button><button class="btn" id="ckN">${i === steps.length - 1 ? "Koniec" : "Dalej"}</button></div>
-      <p class="small" style="text-align:center">${lock ? "Ekran nie zgaśnie, dopóki gotujesz." : "Przesuń palcem albo stuknij Dalej."}</p>`;
+      <p class="small" style="text-align:center">${lock ? "Ekran nie zgaśnie, dopóki gotujesz." : "Przesuń palcem albo stuknij Dalej."}${t ? " Minutnik działa też po zamknięciu, gdy strona jest otwarta." : ""}</p>`;
     ov.querySelector("#ckX").onclick = close;
     ov.querySelector("#ckP").onclick = () => { if (i) { i--; draw(); } };
     ov.querySelector("#ckN").onclick = () => { if (i < steps.length - 1) { i++; draw(); } else close(); };
     const go = ov.querySelector("#ckGo");
-    if (go) go.onclick = () => { localStorage.setItem(COOK_KEY, JSON.stringify({ end: Date.now() + min * 60000, label: `${m.name}: ${min} min`, rang: false })); draw(); };
+    if (go) go.onclick = () => { localStorage.setItem(COOK_KEY, JSON.stringify({ end: Date.now() + min * 60000, label: `${m.name}: ${min} min`, rang: false, meal: { name: m.name, items: m.items || [], recipe: m.recipe }, step: i })); draw(); };
     const stop = ov.querySelector("#ckStop"); if (stop) stop.onclick = () => { localStorage.removeItem(COOK_KEY); draw(); };
     const s2 = ov.querySelector("#ckS");
     s2.ontouchstart = (e) => { x0 = e.touches[0].clientX; };
     s2.ontouchend = (e) => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null;
       if (Math.abs(dx) > 50) { i = Math.max(0, Math.min(steps.length - 1, i + (dx < 0 ? 1 : -1))); draw(); } };
   }
-  clearInterval(cookTick);
-  cookTick = setInterval(() => {
-    const t = timer(), el = ov.querySelector("#ckT"); if (!t) return;
-    if (el) el.textContent = left(t) ? mmss(left(t)) : "Gotowe!";
-    if (!left(t) && !t.rang) { localStorage.setItem(COOK_KEY, JSON.stringify({ ...t, rang: true })); try { navigator.vibrate?.([400, 200, 400]); } catch (e) {} draw(); }
-  }, 1000);
   draw();
 }
 const zSegs = () => `<div class="chips"><button class="chip ${zSeg === "lista" ? "on" : ""}" data-zs="lista">Lista zakupów</button><button class="chip ${zSeg === "kuchnia" ? "on" : ""}" data-zs="kuchnia">Przepisy</button></div>`;
